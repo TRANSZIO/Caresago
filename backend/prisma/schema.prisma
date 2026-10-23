@@ -1,0 +1,502 @@
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  LOCKED
+}
+
+enum SessionStatus {
+  ACTIVE
+  EXPIRED
+  LOGGED_OUT
+  REVOKED
+}
+
+enum PermissionStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum RoleStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum LoginStatus {
+  SUCCESS
+  FAILED
+  LOGOUT
+  SESSION_EXPIRED
+}
+
+enum LoginMethod {
+  PASSWORD
+  GOOGLE
+  MICROSOFT
+  LDAP
+  API_KEY
+}
+
+enum LogoutReason {
+  MANUAL
+  TOKEN_EXPIRED
+  FORCE_LOGOUT
+  ADMIN_LOGOUT
+}
+
+enum PaymentEnvironment {
+  SANDBOX
+  PRODUCTION
+}
+
+enum PaymentStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model User {
+  id                    Int          @id @default(autoincrement())
+  employee_id           String       @unique @db.VarChar(12)
+  full_name             String       @db.VarChar(150)
+  username              String       @unique @db.VarChar(100)
+  email                 String       @unique @db.VarChar(150)
+  password              String       @db.VarChar(255)
+  mobile_number         String?      @db.VarChar(15)
+  address               String?      @db.VarChar(255)
+  profile_image_url     String?      @db.VarChar(500)
+  status                UserStatus   @default(ACTIVE)
+  failed_login_attempts Int          @default(0)
+  account_locked        Boolean      @default(false)
+  account_locked_at     DateTime?
+  force_password_change Boolean      @default(false)
+  password_changed_at   DateTime?
+  last_login_at         DateTime?
+  created_by            Int?
+  updated_by            Int?
+  deleted_by            Int?
+  created_at            DateTime     @default(now())
+  updated_at            DateTime     @updatedAt
+  deleted_at            DateTime?
+
+  sessions              UserSession[]
+  login_histories       LoginHistory[]
+  user_roles            UserRole[]
+  user_permissions      UserPermission[]
+  payment_details       UserPaymentDetail[]
+  logs                  UserLog[]
+  assigned_machines     Machine[]          @relation("AssignedMachines")
+  created_machines      Machine[]          @relation("CreatedMachines")
+  transactions          MachineTransaction[]
+
+  @@index([status])
+  @@index([email])
+  @@index([username])
+  @@index([employee_id])
+  @@map("users")
+}
+
+model UserSession {
+  id               Int           @id @default(autoincrement())
+  user_id          Int
+  jwt_id           String        @unique @db.VarChar(200)
+  refresh_token    String        @db.VarChar(500)
+  login_time       DateTime      @default(now())
+  last_access_time DateTime?     @default(now())
+  expires_at       DateTime
+  logout_time      DateTime?
+  ip_address       String?       @db.VarChar(50)
+  browser          String?       @db.VarChar(100)
+  device           String?       @db.VarChar(100)
+  operating_system String?       @db.VarChar(100)
+  user_agent       String?       @db.VarChar(500)
+  status           SessionStatus @default(ACTIVE)
+  created_by       Int?
+  updated_by       Int?
+  created_at       DateTime      @default(now())
+  updated_at       DateTime      @updatedAt
+
+  user             User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([refresh_token])
+  @@index([status])
+  @@index([expires_at])
+  @@map("user_sessions")
+}
+
+model LoginHistory {
+  id               Int          @id @default(autoincrement())
+  user_id          Int?
+  login_time       DateTime     @default(now())
+  logout_time      DateTime?
+  login_status     LoginStatus
+  login_method     LoginMethod  @default(PASSWORD)
+  logout_reason    LogoutReason?
+  ip_address       String?      @db.VarChar(50)
+  browser          String?      @db.VarChar(100)
+  device           String?      @db.VarChar(100)
+  operating_system String?      @db.VarChar(100)
+  user_agent       String?      @db.VarChar(500)
+  jwt_id           String?      @db.VarChar(200)
+  refresh_token_id String?      @db.VarChar(200)
+  remarks          String?      @db.VarChar(500)
+  created_by       Int?
+  updated_by       Int?
+  created_at       DateTime     @default(now())
+  updated_at       DateTime     @updatedAt
+
+  user             User?        @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+  @@index([login_time])
+  @@index([login_status])
+  @@index([jwt_id])
+  @@map("login_history")
+}
+
+model Role {
+  id             Int              @id @default(autoincrement())
+  role_name      String           @unique @db.VarChar(100)
+  role_code      String           @unique @db.VarChar(50)
+  description    String?          @db.VarChar(500)
+  is_system_role Boolean          @default(false)
+  status         RoleStatus       @default(ACTIVE)
+  created_by     Int?
+  updated_by     Int?
+  created_at     DateTime         @default(now())
+  updated_at     DateTime         @updatedAt
+  deleted_at     DateTime?
+
+  permissions    RolePermission[]
+  user_roles     UserRole[]
+
+  @@index([role_code])
+  @@index([status])
+  @@map("roles")
+}
+
+model Permission {
+  id                   Int              @id @default(autoincrement())
+  permission_name      String           @db.VarChar(100)
+  permission_code      String           @unique @db.VarChar(100)
+  module_name          String?          @db.VarChar(100)
+  description          String?          @db.VarChar(500)
+  is_system_permission Boolean          @default(true)
+  status               PermissionStatus @default(ACTIVE)
+  created_by           Int?
+  updated_by           Int?
+  created_at           DateTime         @default(now())
+  updated_at           DateTime         @updatedAt
+
+  role_permissions     RolePermission[]
+  user_permissions     UserPermission[]
+
+  @@index([module_name])
+  @@index([permission_code])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id            Int        @id @default(autoincrement())
+  role_id       Int
+  permission_id Int
+  created_by    Int?
+  updated_by    Int?
+  created_at    DateTime   @default(now())
+  updated_at    DateTime   @updatedAt
+
+  role          Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+
+  @@unique([role_id, permission_id])
+  @@index([role_id])
+  @@index([permission_id])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id          Int        @id @default(autoincrement())
+  user_id     Int
+  role_id     Int
+  created_by  Int?
+  updated_by  Int?
+  created_at  DateTime   @default(now())
+  updated_at  DateTime   @updatedAt
+
+  user        User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role        Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, role_id])
+  @@index([user_id])
+  @@index([role_id])
+  @@map("user_roles")
+}
+
+model UserPermission {
+  id            Int        @id @default(autoincrement())
+  user_id       Int
+  permission_id Int
+  created_by    Int?
+  updated_by    Int?
+  created_at    DateTime   @default(now())
+  updated_at    DateTime   @updatedAt
+
+  user          User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, permission_id])
+  @@index([user_id])
+  @@index([permission_id])
+  @@map("user_permissions")
+}
+
+model UserPaymentDetail {
+  id            Int                @id @default(autoincrement())
+  payment_id    String             @unique @db.VarChar(64)
+  user_id       Int
+  provider      String             @default("PHONEPE") @db.VarChar(64)
+  merchant_id   String             @db.VarChar(128)
+  store_id      String?            @db.VarChar(100)
+  terminal_id   String?            @db.VarChar(100)
+  provider_id   String?            @db.VarChar(100)
+  client_id     String?            @db.VarChar(128)
+  client_secret String?            @db.Text
+  api_key       String?            @db.Text
+  api_secret    String?            @db.Text
+  salt_key      String?            @db.Text
+  salt_index    String?            @db.VarChar(32)
+  environment   PaymentEnvironment @default(SANDBOX)
+  status        PaymentStatus      @default(ACTIVE)
+  created_by    Int?
+  updated_by    Int?
+  created_at    DateTime           @default(now())
+  updated_at    DateTime           @updatedAt
+  deleted_at    DateTime?
+
+  user          User               @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([provider])
+  @@index([merchant_id])
+  @@map("payment_details")
+}
+
+model UserLog {
+  id         Int      @id @default(autoincrement())
+  level      String   @default("INFO") @db.VarChar(32)
+  module     String   @db.VarChar(64)
+  event_type String   @db.VarChar(64)
+  user_id    Int?
+  session_id String?  @db.VarChar(64)
+  request_id String?  @db.VarChar(64)
+  ip_address String?  @db.VarChar(64)
+  message    String   @db.Text
+  metadata   Json?
+  created_at DateTime @default(now())
+
+  user       User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+  @@index([event_type])
+  @@index([created_at])
+  @@map("user_logs")
+}
+
+model History {
+  id          Int      @id @default(autoincrement())
+  entity_type String   @db.VarChar(64)
+  entity_id   String   @db.VarChar(64)
+  action      String   @db.VarChar(64)
+  old_data    Json?
+  new_data    Json?
+  changed_by  Int?
+  created_at  DateTime @default(now())
+
+  @@index([entity_type, entity_id])
+  @@index([created_at])
+  @@map("history")
+}
+
+model Machine {
+  id               Int                   @id @default(autoincrement())
+  machine_id       String                @unique @db.VarChar(100)
+  vendor_id        String                @default("TRANSZIO2025") @db.VarChar(50)
+  machine_name     String                @db.VarChar(200)
+  machine_type     String                @default("VNDUPI") @db.VarChar(50)
+  model_type       String                @default("rental") @db.VarChar(50)
+  location         String?               @db.VarChar(255)
+  description      String?               @db.VarChar(500)
+  image_url        String?               @db.VarChar(500)
+  status           String                @default("INACTIVE") @db.VarChar(50)
+  assigned_user_id Int?
+  created_by       Int?
+  updated_by       Int?
+  last_heartbeat   DateTime?
+  qr_data          String?               @db.Text
+  extra_data       Json?
+  created_at       DateTime              @default(now())
+  updated_at       DateTime              @updatedAt
+  deleted_at       DateTime?
+
+  assigned_user    User?                 @relation("AssignedMachines", fields: [assigned_user_id], references: [id], onDelete: SetNull)
+  creator          User?                 @relation("CreatedMachines", fields: [created_by], references: [id], onDelete: SetNull)
+  config           MachineConfig?
+  springs          MachineSpring[]
+  transactions     MachineTransaction[]
+  errors           MachineError[]
+  heartbeats       MachineHeartbeat?
+
+  @@index([vendor_id])
+  @@index([assigned_user_id])
+  @@index([status])
+  @@map("machines")
+}
+
+model MachineConfig {
+  id               Int      @id @default(autoincrement())
+  machine_id       Int      @unique
+  vendor_id        String   @default("TRANSZIO2025") @db.VarChar(50)
+  product_mode     String   @default("MULTI") @db.VarChar(20)
+  item_vend_select Int      @default(1)
+  spring_support   Int      @default(4)
+  auto_vend        Boolean  @default(true)
+  drop_sensor      Boolean  @default(true)
+  quantity_max     Int      @default(60)
+  stock_visible    Boolean  @default(true)
+  stock_check      Boolean  @default(true)
+  error_auto       Boolean  @default(true)
+  error_timeout    Int      @default(1)
+  admin_flag       Int      @default(200)
+  user_flag        Int      @default(200)
+  payment_options  Json?
+  general_conf_raw Json?
+  payment_conf_raw Json?
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  machine          Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+
+  @@index([machine_id])
+  @@map("machine_configs")
+}
+
+model Product {
+  id           Int                   @id @default(autoincrement())
+  product_code String                @unique @db.VarChar(50)
+  name         String                @db.VarChar(150)
+  description  String?               @db.VarChar(500)
+  category     String?               @db.VarChar(100)
+  price        Decimal               @default(0.00) @db.Decimal(10, 2)
+  image_url    String?               @db.VarChar(500)
+  status       String                @default("ACTIVE") @db.VarChar(30)
+  created_by   Int?
+  created_at   DateTime              @default(now())
+  updated_at   DateTime              @updatedAt
+
+  springs      MachineSpring[]
+  transactions MachineTransaction[]
+
+  @@index([product_code])
+  @@index([created_by])
+  @@map("products")
+}
+
+model MachineSpring {
+  id            Int      @id @default(autoincrement())
+  machine_id    Int
+  spring_number Int
+  is_enabled    Boolean  @default(true)
+  capacity      Int      @default(10)
+  current_stock Int      @default(10)
+  item_number   Int      @default(1)
+  price         Decimal  @default(5.00) @db.Decimal(10, 2)
+  product_id    Int?
+  status        String   @default("READY") @db.VarChar(50)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  machine       Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  product       Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
+
+  @@unique([machine_id, spring_number])
+  @@index([machine_id])
+  @@index([product_id])
+  @@map("machine_springs")
+}
+
+model MachineTransaction {
+  id                 Int      @id @default(autoincrement())
+  transaction_id     String   @unique @db.VarChar(100)
+  machine_id         Int
+  vendor_id          String   @default("TRANSZIO2025") @db.VarChar(50)
+  utr_no             String?  @db.VarChar(100)
+  payment_gateway_id String?  @db.VarChar(100)
+  payment_type       String   @default("UPI") @db.VarChar(50)
+  payment_category   Int?     @default(155)
+  amount             Decimal  @db.Decimal(10, 2)
+  refund_amount      Decimal  @default(0.00) @db.Decimal(10, 2)
+  spring_number      Int?
+  item_number        Int?
+  product_id         Int?
+  quantity           Int      @default(1)
+  status             String   @default("PENDING") @db.VarChar(30)
+  vending_status     String?  @db.VarChar(50)
+  error_reason       String?  @db.VarChar(255)
+  user_id            Int?
+  timestamp          DateTime @default(now())
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  machine            Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  product            Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
+  user               User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([machine_id])
+  @@index([vendor_id])
+  @@index([status])
+  @@index([timestamp])
+  @@map("machine_transactions")
+}
+
+model MachineError {
+  id            Int       @id @default(autoincrement())
+  machine_id    Int
+  vendor_id     String    @default("TRANSZIO2025") @db.VarChar(50)
+  error_code    String?   @db.VarChar(50)
+  topic_id      String?   @db.VarChar(50)
+  error_info    String    @db.VarChar(255)
+  spring_number Int?
+  status        String    @default("ACTIVE") @db.VarChar(50)
+  is_read       Boolean   @default(false)
+  resolved_at   DateTime?
+  created_at    DateTime  @default(now())
+
+  machine       Machine   @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+
+  @@index([machine_id])
+  @@index([status])
+  @@map("machine_error_logs")
+}
+
+model MachineHeartbeat {
+  id          Int      @id @default(autoincrement())
+  machine_id  Int      @unique
+  live_status String   @default("ONLINE") @db.VarChar(50)
+  last_ping   DateTime @default(now())
+  raw_payload Json?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  machine     Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+
+  @@map("machine_heartbeat_logs")
+}
+
