@@ -2,6 +2,7 @@ import { prisma } from '../config/database';
 import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
 import { mqttService } from './mqttClient';
+import { refundService } from '../services/refund.service';
 import {
   parseAndNormalizePacket,
   decodePacketRecursively,
@@ -25,11 +26,14 @@ export interface VendingPacket {
  * Normalizes numeric protocol tags into human-readable text.
  */
 export async function handleIncomingPacket(topic: string, rawPayload: string) {
+  console.log(`\n[${new Date().toISOString()}] 📥 MQTT Topic: ${topic}`);
+
+  const topicDeviceId = topic.split('/').pop() || 'Machine';
   let packet: VendingPacket;
   try {
     packet = JSON.parse(rawPayload);
   } catch {
-    console.warn(`[MQTT] Non-JSON payload received on topic ${topic}:`, rawPayload.substring(0, 100));
+    console.log(`❌ Invalid JSON received from ${topicDeviceId}:`, rawPayload);
     return;
   }
 
@@ -37,7 +41,10 @@ export async function handleIncomingPacket(topic: string, rawPayload: string) {
   const normalized = parseAndNormalizePacket(topic, packet);
   const { machineId, vendorId, packetType, summary } = normalized;
 
-  console.log(`📡 [MQTT] [${packetType}] ${topic}: ${summary}`);
+  console.log(`🔍 [${packetType}] Parsed JSON from ${machineId || topicDeviceId}:`, JSON.stringify(packet, null, 2));
+  if (summary) {
+    console.log(`📝 Summary: ${summary}\n`);
+  }
 
   if (!machineId) {
     console.warn('[MQTT] Packet received without recognizable machine_id:', packet);
@@ -70,19 +77,47 @@ async function processPacketForMachine(
         vendor_id: vendorId,
         machine_name: `CareSago Vending ${machineId}`,
         machine_type: (packet.machine_type || packet['1004'] || 'VNDUPI') as string,
-        status: 'ONLINE',
-        last_heartbeat: new Date(),
+        status: 'OFFLINE',
+        last_heartbeat: null,
       },
       include: { config: true, springs: true },
     });
 
-    // Seed default 4 springs if newly registered
+    // Create default hardware configuration matching exact specs if newly registered
+    await prisma.machineConfig.create({
+      data: {
+        machine_id: machine.id,
+        vendor_id: vendorId,
+        product_mode: 'SINGLE',
+        item_vend_select: 1,
+        spring_support: 4,
+        quantity_max: 60,
+        auto_vend: true,
+        drop_sensor: false,
+        stock_visible: true,
+        stock_check: true,
+        error_auto: true,
+        error_timeout: 1,
+        admin_flag: 200,
+        user_flag: 200,
+        payment_options: {
+          free_vend: false,
+          upi: true,
+          coin: true,
+          cash: false,
+          rfid: false,
+          upi_category: 152,
+        },
+      },
+    });
+
+    // Seed default 4 springs matching [ [1, 152, 5, 1, 5], ... ]
     await prisma.machineSpring.createMany({
       data: [
-        { machine_id: machine.id, spring_number: 1, capacity: 10, current_stock: 10, item_number: 1, price: 5 },
-        { machine_id: machine.id, spring_number: 2, capacity: 10, current_stock: 10, item_number: 2, price: 5 },
-        { machine_id: machine.id, spring_number: 3, capacity: 10, current_stock: 10, item_number: 3, price: 5 },
-        { machine_id: machine.id, spring_number: 4, capacity: 10, current_stock: 10, item_number: 4, price: 5 },
+        { machine_id: machine.id, spring_number: 1, capacity: 5, current_stock: 5, item_number: 1, price: 5 },
+        { machine_id: machine.id, spring_number: 2, capacity: 5, current_stock: 5, item_number: 2, price: 5 },
+        { machine_id: machine.id, spring_number: 3, capacity: 5, current_stock: 5, item_number: 3, price: 5 },
+        { machine_id: machine.id, spring_number: 4, capacity: 5, current_stock: 5, item_number: 4, price: 5 },
       ],
     });
 
@@ -93,12 +128,6 @@ async function processPacketForMachine(
       version: 1,
       timestamp: new Date().toISOString(),
       data: machine,
-    });
-  } else {
-    // Update live status & last heartbeat timestamp
-    await prisma.machine.update({
-      where: { id: machine.id },
-      data: { status: 'ONLINE', last_heartbeat: new Date() },
     });
   }
 
@@ -117,7 +146,7 @@ async function processPacketForMachine(
       break;
 
     case 'INVENTORY':
-      await handleInventoryTelemetry(machine.id, machineId, packet);
+      await handleInventoryTelemetry(machine.id, machineId, vendorId, packet);
       break;
 
     case 'ERROR':
@@ -129,7 +158,11 @@ async function processPacketForMachine(
       break;
 
     case 'VENDING_FEEDBACK':
-      await handleDispenseFeedback(machine.id, machineId, packet);
+      await handleDispenseFeedback(machine.id, machineId, vendorId, packet);
+      break;
+
+    case 'ACKNOWLEDGEMENT':
+      await handleGeneralAck(machine.id, machineId, packet);
       break;
 
     default:
@@ -140,9 +173,9 @@ async function processPacketForMachine(
 
 /**
  * Handles Boot Request:
- * 1. Marks machine status as ONLINE
- * 2. Immediately publishes hardware remote configuration
- * 3. Syncs static QR to machine if static mode is active
+ * Step 1: Received {"Vendor ID": "...", "Device ID": "...", "Status": 200}
+ * Step 2: Automatically pushes hardware configuration (1503) back to the machine
+ * (Note: Boot request does NOT set last_heartbeat. Only real Heartbeat 1502 marks online)
  */
 async function handleBootPacket(
   machineDbId: number,
@@ -150,22 +183,26 @@ async function handleBootPacket(
   vendorId: string,
   packet: VendingPacket
 ) {
-  console.log(`🚀 [MQTT] Boot sequence initiated for machine: ${machineId} (Status: ONLINE)`);
+  console.log(`🚀 [MQTT] [Step 1] Boot request received from machine: ${machineId}`);
 
-  const decoded = decodePacketRecursively(packet);
-
-  await prisma.machineHeartbeat.upsert({
-    where: { machine_id: machineDbId },
-    update: { live_status: 'ONLINE', last_ping: new Date(), raw_payload: decoded as any },
-    create: { machine_id: machineDbId, live_status: 'ONLINE', last_ping: new Date(), raw_payload: decoded as any },
+  eventPublisher.publish({
+    event: REALTIME_EVENTS.MACHINE_STATUS_CHANGED,
+    entity: 'MACHINE',
+    entity_id: machineDbId,
+    version: 1,
+    timestamp: new Date().toISOString(),
+    data: { machineId, bootPayload: packet },
   });
 
-  console.log(`ℹ️ [MQTT] Boot acknowledged for ${machineId}. No automatic data pushed. Config & QR publish only on manual request.`);
+  // Step 2: Immediately send configuration to machine in response to boot request
+  console.log(`📤 [MQTT] [Step 2] Responding to boot request: Publishing configuration (1503) to machine ${machineId}...`);
+  await publishMachineConfiguration(machineDbId, machineId, vendorId);
 }
 
 /**
  * Handles Heartbeat Telemetry:
- * Updates ping time, ensures status is ONLINE, publishes realtime event
+ * Updates ping time, ensures status is ONLINE, publishes realtime event.
+ * Heartbeat (1502) is the STRICT AND ONLY packet that proves hardware is live.
  */
 async function handleHeartbeatPacket(
   machineDbId: number,
@@ -173,6 +210,17 @@ async function handleHeartbeatPacket(
   packet: VendingPacket
 ) {
   const decoded = decodePacketRecursively(packet);
+  const statusVal = packet['1502'] && typeof packet['1502'] === 'object'
+    ? (packet['1502'] as any)['1000']
+    : (packet['1000'] || 200);
+
+  console.log(`💓 [MQTT] [Heartbeat] Heartbeat received from ${machineId}: ONLINE (Status: ${statusVal})`);
+
+  // ONLY HEARTBEAT marks the machine as ONLINE and updates last_heartbeat
+  await prisma.machine.update({
+    where: { id: machineDbId },
+    data: { status: 'ONLINE', last_heartbeat: new Date() },
+  });
 
   await prisma.machineHeartbeat.upsert({
     where: { machine_id: machineDbId },
@@ -206,7 +254,7 @@ async function handleConfigAckPacket(
 
   const isSuccess = statusVal === '100' || statusVal === 100 || String(statusVal).toLowerCase().includes('success');
 
-  console.log(`📡 [MQTT] Configuration ACK from ${machineId}: ${isSuccess ? 'SUCCESS' : 'FAILED'}`);
+  console.log(`📡 [MQTT] [Step 3] Configuration ACK received from ${machineId}: ${isSuccess ? 'SUCCESS (100)' : `FAILED (${statusVal})`}`);
 
   eventPublisher.publish({
     event: REALTIME_EVENTS.MACHINE_CONFIG_SYNCED,
@@ -219,20 +267,31 @@ async function handleConfigAckPacket(
 }
 
 /**
- * Handles Real-time Inventory Telemetry (coil stock counts from Sheet 6)
+ * Handles Real-time Inventory Telemetry (coil stock counts):
+ * Step A: Received {"1002": "TRANSZIO2025", "1001": "TESTINGTZ009", "1004": "VNDUPI", "1003": "1509", "1053": [[1, 5], [2, 5]]}
+ * Step B: Responds with Inventory Acknowledge {"1002": "TRANSZIO2025", "1001": "TESTINGTZ009", "1004": "VNDUPI", "1003": "1509", "1509": 100}
  */
 async function handleInventoryTelemetry(
   machineDbId: number,
   machineId: string,
+  vendorId: string,
   packet: VendingPacket
 ) {
-  const invArray = (packet.invcnf || packet['1053']) as Array<[number, number]>;
+  // If this packet is an incoming Inventory ACK confirmation from machine
+  if (packet['1509'] === 100 || packet['1509'] === '100') {
+    console.log(`✅ [MQTT] Inventory ACK confirmed for machine ${machineId}: SUCCESS (100)`);
+    return;
+  }
+
+  const invArray = (packet['1053'] || packet.invcnf) as Array<[number, number]> | undefined;
   if (!Array.isArray(invArray)) return;
+
+  console.log(`📦 [MQTT] Inventory Telemetry (1509) received for machine ${machineId}:`, invArray);
 
   for (const item of invArray) {
     if (Array.isArray(item) && item.length >= 2) {
-      const springNo = item[0];
-      const stock = item[1];
+      const springNo = Number(item[0]);
+      const stock = Number(item[1]);
 
       await prisma.machineSpring.upsert({
         where: {
@@ -262,11 +321,24 @@ async function handleInventoryTelemetry(
     timestamp: new Date().toISOString(),
     data: { machineId, inventory: invArray },
   });
+
+  // Automatically respond with Inventory Acknowledge matching exact spec:
+  const ackPayload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': 'VNDUPI',
+    '1003': '1509',
+    '1509': 100,
+  };
+  const pubTopic = `caresago/vmcpub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(ackPayload));
+  console.log(`📤 [MQTT] Sent Inventory ACK (1509: 100) to topic: ${pubTopic}`);
 }
 
 /**
- * Handles Hardware Error & Sensor Alarms:
- * Converts numeric error codes (103, 104, 105, 106) into readable text descriptions
+ * Handles Hardware Error & Sensor Alarms (1504):
+ * Receives {"1002": "TRANSZIO2025", "1001": "TESTINGTZ001", "1004": "VNDUPI", "1003": "1504", "1504": [100, 100, 100]}
+ * Code 100 = Success / Normal (No Error). Codes != 100 (103, 104, 105, 106) log active errors.
  */
 async function handleErrorPacket(
   machineDbId: number,
@@ -274,38 +346,55 @@ async function handleErrorPacket(
   vendorId: string,
   packet: VendingPacket
 ) {
-  const errObj = (packet.error || packet) as Record<string, unknown>;
-  const rawCode = packet['1003'] || packet.error_code || packet['1013'] || errObj['1013'] || '101';
-  const errorCode = String(rawCode);
-  const errorDescription = getErrorDescription(errorCode);
-  const errorInfo = (packet.error_info || errObj.error_info || errorDescription || JSON.stringify(errObj)) as string;
-  const springNo = packet.spring_no ? Number(packet.spring_no) : (errObj.spring_no ? Number(errObj.spring_no) : null);
+  const rawCodes = packet['1504'];
+  const errorCodes: number[] = Array.isArray(rawCodes)
+    ? (rawCodes as number[])
+    : typeof rawCodes === 'number'
+    ? [rawCodes]
+    : [Number(packet['1003'] || packet.error_code || '101')];
 
-  const errorRecord = await prisma.machineError.create({
-    data: {
-      machine_id: machineDbId,
-      vendor_id: vendorId,
-      topic_id: 'Error Info',
-      error_code: errorCode,
-      error_info: `${errorDescription}: ${errorInfo}`,
-      spring_number: springNo,
-      status: 'ACTIVE',
-    },
-  });
+  const hasFault = errorCodes.some((code) => code !== 100 && !isNaN(code));
 
-  console.warn(`⚠️ [MQTT] Hardware Alarm logged for machine ${machineId}: [${errorCode}] ${errorDescription}`);
+  if (!hasFault) {
+    console.log(`✅ [MQTT] Hardware Error Info (1504) for machine ${machineId}: All sensors/motors OK [${errorCodes.join(', ')}]`);
+    await prisma.machineError.updateMany({
+      where: { machine_id: machineDbId, status: 'ACTIVE' },
+      data: { status: 'RESOLVED', resolved_at: new Date() },
+    });
+    return;
+  }
 
-  eventPublisher.publish({
-    event: REALTIME_EVENTS.MACHINE_ERROR_OCCURRED,
-    entity: 'MACHINE_ERROR',
-    entity_id: errorRecord.id,
-    version: 1,
-    timestamp: new Date().toISOString(),
-    data: {
-      ...errorRecord,
-      error_description: errorDescription,
-    },
-  });
+  for (const code of errorCodes) {
+    if (code === 100 || isNaN(code)) continue;
+
+    const errorCode = String(code);
+    const errorDescription = getErrorDescription(errorCode);
+
+    const errorRecord = await prisma.machineError.create({
+      data: {
+        machine_id: machineDbId,
+        vendor_id: vendorId,
+        topic_id: 'Error Info',
+        error_code: errorCode,
+        error_info: errorDescription,
+        status: 'ACTIVE',
+      },
+    });
+
+    console.warn(`⚠️ [MQTT] Hardware Alarm logged for machine ${machineId}: [${errorCode}] ${errorDescription}`);
+
+    eventPublisher.publish({
+      event: REALTIME_EVENTS.MACHINE_ERROR_OCCURRED,
+      entity: 'MACHINE_ERROR',
+      entity_id: errorRecord.id,
+      version: 1,
+      timestamp: new Date().toISOString(),
+      data: {
+        ...errorRecord,
+        error_description: errorDescription,
+      },
+    });
+  }
 }
 
 /**
@@ -351,15 +440,27 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
     };
   }
 
-  // 1. Try assigned user's active payment detail
-  let paymentDetail = machine.assigned_user?.payment_details?.[0];
+  const payOpts = (machine.config?.payment_options as any) || {};
 
-  // 2. Fallback to machine creator's active payment detail
+  // 1. Try explicitly assigned payment detail in config
+  let paymentDetail: any = null;
+  if (payOpts.payment_detail_id) {
+    paymentDetail = await prisma.userPaymentDetail.findUnique({
+      where: { id: Number(payOpts.payment_detail_id) },
+    });
+  }
+
+  // 2. Fallback to machine's assigned user's active payment detail
+  if (!paymentDetail) {
+    paymentDetail = machine.assigned_user?.payment_details?.[0];
+  }
+
+  // 3. Fallback to machine creator's active payment detail
   if (!paymentDetail && machine.creator?.payment_details?.[0]) {
     paymentDetail = machine.creator.payment_details[0];
   }
 
-  // 3. Fallback to any active payment configuration in system
+  // 4. Fallback to any active payment configuration in system
   if (!paymentDetail) {
     paymentDetail = (await prisma.userPaymentDetail.findFirst({
       where: { status: 'ACTIVE', deleted_at: null },
@@ -374,7 +475,6 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
 
   const merchantName = machine.assigned_user?.full_name || machine.machine_name || 'CareSago Vending';
 
-  const payOpts = (machine.config?.payment_options as any) || {};
   const upiCategory = payOpts.upi_category || 155;
   const qrFormat = payOpts.qr_format === 'STRING' ? 'STRING' : 'ARRAY';
 
@@ -390,10 +490,22 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
 }
 
 /**
- * Handles Dynamic QR Request (Coffee Vending Method):
- * Generates UPI deep-link URL and supports:
- * - Option 1: Plain String format ("upi://pay?...")
- * - Option 2: Byte Array format ([117, 112, 105, ...])
+ * Handles Dynamic QR Request (1510: MCN_CONFIG):
+ * Modes:
+ * - 155: Static Mono (Hex array)
+ * - 156: Dynamic M1 Hex/Mono (Hex array)
+ * - 157: Dynamic M2 String/Color (String)
+ * - 158: Static Color (String)
+ *
+ * Payment JSON output:
+ * {
+ *   "1002": "TRANSZIO2025",
+ *   "1001": "TESTINGTZ001",
+ *   "1004": "VNDUPI",
+ *   "1003": "1510",
+ *   "1017": 5,
+ *   "1056": [202, 255, 12, ...] or "upi://pay?..."
+ * }
  */
 async function handleDynamicQrRequest(
   machineDbId: number,
@@ -402,13 +514,13 @@ async function handleDynamicQrRequest(
   packet: VendingPacket
 ) {
   const price = Number(packet.price || packet['1017'] || 5);
-  const { merchantVpa, merchantName, upiCategory, qrFormat } = await getPaymentCredentialsForMachine(machineDbId);
-  const upiCode = Number(packet.UPI || packet['1056'] || upiCategory || 155);
+  const { merchantVpa, merchantName, upiCategory } = await getPaymentCredentialsForMachine(machineDbId);
+  const upiCode = Number(packet.UPI || packet['1056'] || packet['1005'] || upiCategory || 156);
 
   // Generate UPI transaction reference
   const txnId = `CS${Date.now()}${Math.floor(Math.random() * 1000)}`;
 
-  // Build UPI deep-link URL (Coffee vending standard format)
+  // Build UPI deep-link URL
   const upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(
     merchantName
   )}&am=${price.toFixed(2)}&cu=INR&tr=${txnId}`;
@@ -426,75 +538,68 @@ async function handleDynamicQrRequest(
     },
   });
 
-  // Convert to byte array (ASCII numbers) for hardware LCD/e-ink QR controllers
-  const qrBytes = Array.from(Buffer.from(upiUrl, 'utf-8'));
-  const qrDataPayload = qrFormat === 'STRING' ? upiUrl : qrBytes;
+  // 157 (Dynamic M2 String/Color) & 158 (Static Color) are String type
+  // 155 (Static Mono) & 156 (Dynamic M1 Hex/Mono) are Hex array type (number[])
+  const isStringType = upiCode === 157 || upiCode === 158;
+  const qrDataPayload: string | number[] = isStringType
+    ? upiUrl
+    : Array.from(Buffer.from(upiUrl, 'utf-8'));
 
-  // Dual text + numeric payload matching Sheet 4 ("QR Rec JSON")
-  const qrResponse = {
-    vendor_id: vendorId,
-    machine_id: machineId,
-    'Topic sub id': 'MCN_CONFIG',
-    price: price,
-    machcnf: {
-      qrdata: qrDataPayload,
-      qr_string: upiUrl,
-      qr_bytes: qrBytes,
-    },
+  const paymentPayload = {
     '1002': vendorId,
     '1001': machineId,
-    '1003': 'MCN_CONFIG',
+    '1004': 'VNDUPI',
+    '1003': '1510',
     '1017': price,
-    UPI: upiCode,
-    '1040': {
-      '1057': qrDataPayload,
-    },
+    '1056': qrDataPayload,
   };
 
   const pubTopic = `caresago/vmcpub/${machineId}`;
-  await mqttService.publish(pubTopic, JSON.stringify(qrResponse));
-  console.log(`[MQTT] Dynamic QR published to ${pubTopic} for txn ${txnId} (Merchant: ${merchantVpa}, Format: ${qrFormat})`);
+  await mqttService.publish(pubTopic, JSON.stringify(paymentPayload));
+  console.log(`📤 [MQTT] Dynamic Payment JSON (1510) published to ${pubTopic} for txn ${txnId} (Mode: ${upiCode}, Format: ${isStringType ? 'STRING' : 'HEX_ARRAY'})`);
 }
 
 /**
- * Updates & verifies Static QR on the machine (Coffee Vending Method):
- * Pushes Static UPI QR to machine via MQTT and stores verified qr_data in DB.
+ * Updates & verifies Static QR on the machine (1510: MCN_CONFIG):
+ * Modes:
+ * - 155: Static Mono (Hex array)
+ * - 158: Static Color (String)
  */
 export async function publishStaticQrToMachine(
   machineDbId: number,
   machineId: string,
-  vendorId: string
+  vendorId: string,
+  forcedMode?: number
 ) {
-  const { machine, merchantVpa, merchantName, qrFormat } = await getPaymentCredentialsForMachine(machineDbId);
+  const { machine, merchantVpa, merchantName, upiCategory } = await getPaymentCredentialsForMachine(machineDbId);
   if (!machine) return;
 
-  // Build Static UPI deep-link URL (Fixed merchant VPA for static scan)
-  const upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(merchantName)}&cu=INR`;
-  const qrBytes = Array.from(Buffer.from(upiUrl, 'utf-8'));
-  const qrDataPayload = qrFormat === 'STRING' ? upiUrl : qrBytes;
+  const payOpts = (machine.config?.payment_options as any) || {};
+  const upiCode = forcedMode || payOpts.upi_category || upiCategory || 155; // 155 (Static Mono) or 158 (Static Color)
 
-  const staticQrPayload = {
-    vendor_id: vendorId,
-    machine_id: machineId,
-    'Topic sub id': 'MCN_CONFIG',
-    price: 0,
-    machcnf: {
-      qrdata: qrDataPayload,
-      qr_string: upiUrl,
-      qr_bytes: qrBytes,
-    },
+  // Build Static UPI deep-link URL (use explicit static_qr_url if configured, else auto-build)
+  let upiUrl = payOpts.static_qr_url?.trim();
+  if (!upiUrl) {
+    upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(merchantName)}&cu=INR`;
+  }
+
+  // 157 / 158 are String type, 155 / 156 are Hex array type
+  const isStringType = upiCode === 158 || upiCode === 157;
+  const qrDataPayload: string | number[] = isStringType
+    ? upiUrl
+    : Array.from(Buffer.from(upiUrl, 'utf-8'));
+
+  const paymentPayload = {
     '1002': vendorId,
     '1001': machineId,
-    '1003': 'MCN_CONFIG',
+    '1004': machine.machine_type || 'VNDUPI',
+    '1003': '1510',
     '1017': 0,
-    UPI: 155, // 155 = Static UPI
-    '1040': {
-      '1057': qrDataPayload,
-    },
+    '1056': qrDataPayload,
   };
 
   const pubTopic = `caresago/vmcpub/${machineId}`;
-  await mqttService.publish(pubTopic, JSON.stringify(staticQrPayload));
+  await mqttService.publish(pubTopic, JSON.stringify(paymentPayload));
 
   // Verify and store static QR in database record
   await prisma.machine.update({
@@ -502,34 +607,122 @@ export async function publishStaticQrToMachine(
     data: { qr_data: upiUrl },
   });
 
-  console.log(`[MQTT] Static QR updated and verified in DB for machine ${machineId}: ${upiUrl}`);
+  console.log(`📤 [MQTT] Static Payment JSON (1510) published to ${pubTopic} for machine ${machineId} (Mode: ${upiCode}, Format: ${isStringType ? 'STRING' : 'HEX_ARRAY'})`);
   return { success: true, qr_url: upiUrl, machine_id: machineId };
 }
 
 /**
- * Handles Dispense Completion Feedback:
- * Implements Vendsago_Lite Automated Refund Flow upon hardware failure
+ * Publishes direct Payment JSON (1510: MCN_CONFIG) over MQTT:
+ * 155: Static Mono (Hex array)
+ * 156: Dynamic M1 Hex/Mono (Hex array)
+ * 157: Dynamic M2 String/Color (String)
+ * 158: Static Color (String)
+ */
+export async function publishPaymentQrCommand(
+  machineId: string,
+  vendorId: string,
+  price: number,
+  qrString: string,
+  upiMode: number = 156
+) {
+  const isStringType = upiMode === 157 || upiMode === 158;
+  const qrDataPayload: string | number[] = isStringType
+    ? qrString
+    : Array.from(Buffer.from(qrString, 'utf-8'));
+
+  const paymentPayload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': 'VNDUPI',
+    '1003': '1510',
+    '1017': price,
+    '1056': qrDataPayload,
+  };
+
+  const pubTopic = `caresago/vmcpub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(paymentPayload));
+  console.log(`📤 [MQTT] Payment JSON (1510) published to ${pubTopic} (Mode: ${upiMode}, Format: ${isStringType ? 'STRING' : 'HEX_ARRAY'})`);
+}
+
+/**
+ * Handles Dispense Completion Feedback (1500):
+ * Receives:
+ * {
+ *   "1002": "TRANSZIO2025",
+ *   "1001": "TESTINGTZ009",
+ *   "1004": "VNDUPI",
+ *   "1003": 1500,
+ *   "1005": 1,
+ *   "1006": "TESTINGTZ009COIN261031150922",
+ *   "1055": "261031150922",
+ *   "1007": 5,
+ *   "1008": 102,
+ *   "1012": 4,
+ *   "1013": [{ "1011": 0, "1022": 1, "1009": 1, "1010": 1 }, ...]
+ * }
  */
 async function handleDispenseFeedback(
   machineDbId: number,
   machineId: string,
+  vendorId: string,
   packet: VendingPacket
 ) {
   const data = (packet['1500'] && typeof packet['1500'] === 'object' ? packet['1500'] : packet) as Record<string, unknown>;
-  const txnId = (data.transzion_id || data['1006'] || data.txn_id || data.transaction_id || packet.txn_id) as string;
-  const status = (data.status || data['1010'] || data['1500'] || packet['1500']) as string;
+  const txnId = String(packet['1006'] || data['1006'] || data.transzion_id || data.txn_id || data.transaction_id || packet.txn_id || '');
+  const rawStatus = packet['1008'] ?? data['1008'] ?? data.status ?? data['1010'] ?? packet['1500'] ?? '101';
+  // Status: 100 = Success, 102 = Spring Ready / Dispensed Success
+  const isSuccess = rawStatus === 100 || rawStatus === 102 || rawStatus === '100' || rawStatus === '102' || String(rawStatus).toLowerCase().includes('success');
+
+  // Update coil inventory in real time from 1013 array
+  const springFeedbackList = (packet['1013'] || data['1013']) as Array<Record<string, unknown>> | undefined;
+  if (Array.isArray(springFeedbackList)) {
+    for (const item of springFeedbackList) {
+      if (item['1022'] !== undefined && item['1009'] !== undefined) {
+        const springNo = Number(item['1022']);
+        const currentStock = Number(item['1009']);
+        await prisma.machineSpring.updateMany({
+          where: { machine_id: machineDbId, spring_number: springNo },
+          data: {
+            current_stock: currentStock,
+            status: currentStock > 0 ? 'READY' : 'EMPTY',
+          },
+        });
+      }
+    }
+  }
 
   if (txnId) {
-    const isSuccess = status === '100' || String(status).toLowerCase().includes('success');
-
     if (isSuccess) {
-      await prisma.machineTransaction.updateMany({
+      const existing = await prisma.machineTransaction.findUnique({
         where: { transaction_id: txnId },
-        data: {
-          status: 'SUCCESS',
-          vending_status: 'DISPENSED',
-        },
       });
+
+      if (existing) {
+        await prisma.machineTransaction.update({
+          where: { transaction_id: txnId },
+          data: {
+            status: 'SUCCESS',
+            vending_status: 'DISPENSED',
+          },
+        });
+      } else {
+        const orderVal = Number(packet['1007'] ?? data['1007'] ?? 5);
+        const payCat = Number(packet['1005'] ?? data['1005'] ?? 1);
+        const method = payCat === 1 ? 'COIN' : payCat === 2 ? 'CASH' : payCat === 5 ? 'RFID' : 'UPI';
+        await prisma.machineTransaction.create({
+          data: {
+            machine_id: machineDbId,
+            vendor_id: vendorId,
+            transaction_id: txnId,
+            amount: orderVal,
+            payment_type: method,
+            payment_category: payCat,
+            vending_status: 'DISPENSED',
+            status: 'SUCCESS',
+            timestamp: new Date(),
+          },
+        });
+      }
 
       eventPublisher.publish({
         event: REALTIME_EVENTS.VEND_DISPENSED,
@@ -539,69 +732,303 @@ async function handleDispenseFeedback(
         timestamp: new Date().toISOString(),
         data: { txnId, isSuccess: true, machineId, status: 'SUCCESS', vending_status: 'DISPENSED' },
       });
-      console.log(`✅ [MQTT] Vend dispense SUCCESS for transaction: ${txnId} on machine ${machineId}`);
+      console.log(`✅ [MQTT] Vend dispense SUCCESS (Status: ${rawStatus}) for transaction: ${txnId} on machine ${machineId}`);
     } else {
-      // Vendsago_lite Automated Refund Flow:
-      // When dispense fails on the machine (motor jam, drop sensor fault, empty coil), automatically trigger refund
+      // Automated Refund Engine (CPIP / PhonePe backToSource) identical to vendsago_lite and coffee_vending
       const existingTxn = await prisma.machineTransaction.findUnique({
         where: { transaction_id: txnId },
       });
 
-      const refundAmount = existingTxn ? Number(existingTxn.amount) : 0;
-      const failureReason = String(data.error_info || data.reason || 'Dispense Failed on Machine (Motor / Drop Sensor Fault)');
+      const refundAmount = existingTxn ? Number(existingTxn.amount) : Number(packet['1007'] ?? data['1007'] ?? 0);
+      const failureReason = String(data.error_info || data.reason || `Dispense Failed on Machine (Status Code: ${rawStatus})`);
 
-      await prisma.machineTransaction.updateMany({
-        where: { transaction_id: txnId },
-        data: {
-          status: 'REFUNDED',
-          vending_status: 'DISPENSE_FAILED',
-          refund_amount: refundAmount,
-          error_reason: failureReason,
-        },
+      // Trigger multi-tenant automated refund via gateway
+      refundService.triggerPhonePeRefund(txnId, refundAmount, failureReason).catch((err: any) => {
+        console.error(`[AUTO REFUND TRIGGER ERROR] for ${txnId}:`, err.message);
       });
 
       // Automatically log active machine error
       await prisma.machineError.create({
         data: {
           machine_id: machineDbId,
-          vendor_id: existingTxn?.vendor_id || 'TRANSZIO2025',
+          vendor_id: existingTxn?.vendor_id || vendorId,
           topic_id: 'Vending feedback',
-          error_code: '101',
+          error_code: String(rawStatus),
           error_info: `Auto-Refund triggered: Transaction ${txnId} failed to dispense items (${failureReason})`,
           status: 'ACTIVE',
         },
       });
 
-      eventPublisher.publish({
-        event: REALTIME_EVENTS.TRANSACTION_UPDATED,
-        entity: 'TRANSACTION',
-        entity_id: txnId,
-        version: 1,
-        timestamp: new Date().toISOString(),
-        data: {
-          txnId,
-          isSuccess: false,
-          machineId,
-          status: 'REFUNDED',
-          vending_status: 'DISPENSE_FAILED',
-          refund_amount: refundAmount,
-          error_reason: failureReason,
-        },
-      });
-
-      console.warn(`🔄 [MQTT] [VENDSAGO_LITE REFUND] Transaction ${txnId} dispense FAILED. Auto-refund recorded: INR ${refundAmount}`);
+      console.warn(`🔄 [MQTT] [VENDSAGO AUTO-REFUND] Transaction ${txnId} dispense FAILED (${rawStatus}). Auto-refund initiated: INR ${refundAmount}`);
     }
   }
+
+  // Automatically respond with Vending Feedback Acknowledgement (1500: 100) to machine
+  const ackPayload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': 'VNDUPI',
+    '1003': '1500',
+    '1500': 100,
+  };
+  const pubTopic = `caresago/vmcpub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(ackPayload));
+  console.log(`📤 [MQTT] Sent Vending Feedback ACK (1500: 100) to topic: ${pubTopic}`);
 }
 
 /**
- * Publishes Complete Machine Hardware Configuration matching CareSago 2.0 specifications
+ * Handles General Board Acknowledgement (TP008 / 1008)
  */
-export async function publishMachineConfiguration(
+async function handleGeneralAck(
+  machineDbId: number,
+  machineId: string,
+  packet: VendingPacket
+) {
+  console.log(`✅ [MQTT] Board Acknowledgement confirmed from machine ${machineId}: SUCCESS (100)`);
+}
+
+export type ConfigModelType = 'FULL' | 'MODEL_1' | 'MODEL_2' | 'MODEL_3' | 'MODEL_4';
+
+/**
+ * Model 1: Admin / User Flags only (e.g. when changing machine status / enable / disable)
+ * {
+ *   "1002": "TRANSZIO2025",
+ *   "1001": "TESTINGTZ009",
+ *   "1004": "VNDUPI",
+ *   "1003": "1503",
+ *   "1503": {
+ *     "1050": 200,
+ *     "1051": 200
+ *   }
+ * }
+ */
+export async function publishConfigModel1_Flags(
+  machineDbId: number,
+  machineId: string,
+  vendorId: string,
+  adminFlag: number = 200,
+  userFlag: number = 200
+) {
+  const machine = await prisma.machine.findUnique({
+    where: { id: machineDbId },
+    include: { config: true },
+  });
+
+  const payload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': machine?.machine_type || 'VNDUPI',
+    '1003': '1503',
+    '1503': {
+      '1050': machine?.config?.admin_flag ?? adminFlag,
+      '1051': machine?.config?.user_flag ?? userFlag,
+    },
+  };
+
+  const pubTopic = `caresago/vmcpub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(payload));
+  console.log(`📤 [MQTT] [Model 1] Published Flags Config (1050/1051) to ${pubTopic}`);
+}
+
+/**
+ * Model 2: General Configuration only
+ * {
+ *   "1002": "TRANSZIO2025",
+ *   "1001": "TESTINGTZ009",
+ *   "1004": "VNDUPI",
+ *   "1003": "1503",
+ *   "1503": {
+ *     "1032": [151, 1, 4, 152, 153, 60, 152, 152, 152, 1, 60]
+ *   }
+ * }
+ */
+export async function publishConfigModel2_General(
   machineDbId: number,
   machineId: string,
   vendorId: string
 ) {
+  const machine = await prisma.machine.findUnique({
+    where: { id: machineDbId },
+    include: { config: true, springs: true },
+  });
+  if (!machine) return;
+
+  const cfg = machine.config;
+  const isMulti = cfg?.product_mode !== 'SINGLE';
+  const prodType = isMulti ? 150 : 151;
+
+  const generalConf = [
+    prodType,
+    cfg?.item_vend_select ?? 1,
+    cfg?.spring_support ?? (machine.springs.length > 0 ? machine.springs.length : 4),
+    cfg?.auto_vend ? 152 : 153,
+    cfg?.drop_sensor ? 152 : 153,
+    cfg?.quantity_max ?? 60,
+    cfg?.stock_visible ? 152 : 153,
+    cfg?.stock_check ? 152 : 153,
+    cfg?.error_auto ? 152 : 153,
+    cfg?.error_timeout ?? 1,
+    60,
+  ];
+
+  const payload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': machine.machine_type || 'VNDUPI',
+    '1003': '1503',
+    '1503': {
+      '1032': generalConf,
+    },
+  };
+
+  const pubTopic = `caresago/vmcpub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(payload));
+  console.log(`📤 [MQTT] [Model 2] Published General Config (1032) to ${pubTopic}`);
+}
+
+/**
+ * Model 3: Payment Configuration only
+ * {
+ *   "1002": "TRANSZIO2025",
+ *   "1001": "TESTINGTZ009",
+ *   "1004": "VNDUPI",
+ *   "1003": "1503",
+ *   "1503": {
+ *     "1005": [153, 152, 152, 153, 153]
+ *   }
+ * }
+ */
+export async function publishConfigModel3_Payment(
+  machineDbId: number,
+  machineId: string,
+  vendorId: string
+) {
+  const machine = await prisma.machine.findUnique({
+    where: { id: machineDbId },
+    include: { config: true },
+  });
+  if (!machine) return;
+
+  const cfg = machine.config;
+  const payOpts = (cfg?.payment_options as any) || {};
+  let paymentConf: number[];
+  if (payOpts.free_vend) {
+    paymentConf = [152, 153, 153, 153, 153];
+  } else if (payOpts.upi) {
+    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
+  } else if (payOpts.coin) {
+    paymentConf = [153, 153, 152, 153, 153];
+  } else if (payOpts.cash) {
+    paymentConf = [153, 153, 153, 152, 153];
+  } else if (payOpts.rfid) {
+    paymentConf = [153, 153, 153, 153, 152];
+  } else {
+    // Default single active channel is UPI
+    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
+  }
+
+  const payload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': machine.machine_type || 'VNDUPI',
+    '1003': '1503',
+    '1503': {
+      '1005': paymentConf,
+    },
+  };
+
+  const pubTopic = `caresago/vmcpub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(payload));
+  console.log(`📤 [MQTT] [Model 3] Published Payment Config (1005) to ${pubTopic}`);
+}
+
+/**
+ * Model 4: Springs / Inventory Configuration only
+ * {
+ *   "1002": "TRANSZIO2025",
+ *   "1001": "TESTINGTZ009",
+ *   "1004": "VNDUPI",
+ *   "1003": "1503",
+ *   "1503": {
+ *     "1024": [
+ *       [1, 152, 5, 1, 5],
+ *       [2, 152, 5, 1, 5],
+ *       [3, 152, 5, 1, 5],
+ *       [4, 152, 5, 1, 5]
+ *     ]
+ *   }
+ * }
+ */
+export async function publishConfigModel4_Springs(
+  machineDbId: number,
+  machineId: string,
+  vendorId: string
+) {
+  const machine = await prisma.machine.findUnique({
+    where: { id: machineDbId },
+    include: { springs: { orderBy: { spring_number: 'asc' } } },
+  });
+  if (!machine) return;
+
+  const springConf = machine.springs.length > 0
+    ? machine.springs.map((s) => [
+        s.spring_number,
+        s.is_enabled ? 152 : 153,
+        s.current_stock ?? 5,
+        s.item_number ?? s.spring_number,
+        Number(s.price) || 5,
+      ])
+    : [
+        [1, 152, 5, 1, 5],
+        [2, 152, 5, 1, 5],
+        [3, 152, 5, 1, 5],
+        [4, 152, 5, 1, 5],
+      ];
+
+  const payload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': machine.machine_type || 'VNDUPI',
+    '1003': '1503',
+    '1503': {
+      '1024': springConf,
+    },
+  };
+
+  const pubTopic = `caresago/vmcpub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(payload));
+  console.log(`📤 [MQTT] [Model 4] Published Springs Config (1024) to ${pubTopic}`);
+}
+
+/**
+ * Publishes Machine Hardware Configuration over MQTT:
+ * Supports FULL (Boot) or individual models based on changes:
+ * - 'MODEL_1': Admin/User Flags only (1050, 1051)
+ * - 'MODEL_2': General Config only (1032)
+ * - 'MODEL_3': Payment Config only (1005)
+ * - 'MODEL_4': Springs Config only (1024)
+ * - 'FULL' (default): All parameters combined
+ */
+export async function publishMachineConfiguration(
+  machineDbId: number,
+  machineId: string,
+  vendorId: string,
+  modelType: ConfigModelType = 'FULL'
+) {
+  if (modelType === 'MODEL_1') {
+    return publishConfigModel1_Flags(machineDbId, machineId, vendorId);
+  }
+  if (modelType === 'MODEL_2') {
+    return publishConfigModel2_General(machineDbId, machineId, vendorId);
+  }
+  if (modelType === 'MODEL_3') {
+    return publishConfigModel3_Payment(machineDbId, machineId, vendorId);
+  }
+  if (modelType === 'MODEL_4') {
+    return publishConfigModel4_Springs(machineDbId, machineId, vendorId);
+  }
+
+  // Otherwise, FULL Combined Config (for Boot / initial synchronization)
   const machine = await prisma.machine.findUnique({
     where: { id: machineDbId },
     include: { config: true, springs: { orderBy: { spring_number: 'asc' } } },
@@ -610,68 +1037,63 @@ export async function publishMachineConfiguration(
   if (!machine) return;
 
   const cfg = machine.config;
-  const isMulti = cfg?.product_mode !== 'SINGLE'; // 150 = MULTI, 151 = SINGLE
+  const isMulti = cfg?.product_mode !== 'SINGLE';
   const prodType = isMulti ? 150 : 151;
 
-  // General configuration array matching Sheet 1 & Sheet 7
-  // [prod_type, item_select, spring_support, autovend (152/153), drop_sensor (152/153), qty_max, stock_visible, stock_check, error_auto, error_timeout]
   const generalConf = [
     prodType,
-    cfg?.item_vend_select || 1,
-    cfg?.spring_support || Math.max(4, machine.springs.length),
+    cfg?.item_vend_select ?? 1,
+    cfg?.spring_support ?? (machine.springs.length > 0 ? machine.springs.length : 4),
     cfg?.auto_vend ? 152 : 153,
     cfg?.drop_sensor ? 152 : 153,
-    cfg?.quantity_max || 60,
+    cfg?.quantity_max ?? 60,
     cfg?.stock_visible ? 152 : 153,
     cfg?.stock_check ? 152 : 153,
     cfg?.error_auto ? 152 : 153,
-    cfg?.error_timeout || 1,
+    cfg?.error_timeout ?? 1,
+    60,
   ];
 
-  // Payment configuration array: [free_vend, upi, coin, cash, rfid]
-  // 152 = enabled, 153 = disabled, 155 = Static QR, 156 = Dynamic M1, 157 = Dynamic M2
   const payOpts = (cfg?.payment_options as any) || {};
-  const freeVendVal = payOpts.free_vend ? 152 : 153;
-  const upiVal = payOpts.upi !== false ? (payOpts.upi_category || 155) : 153;
-  const coinVal = payOpts.coin ? 152 : 153;
-  const cashVal = payOpts.cash ? 152 : 153;
-  const rfidVal = payOpts.rfid ? 152 : 153;
-  const paymentConf = [freeVendVal, upiVal, coinVal, cashVal, rfidVal];
+  let paymentConf: number[];
+  if (payOpts.free_vend) {
+    paymentConf = [152, 153, 153, 153, 153];
+  } else if (payOpts.upi) {
+    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
+  } else if (payOpts.coin) {
+    paymentConf = [153, 153, 152, 153, 153];
+  } else if (payOpts.cash) {
+    paymentConf = [153, 153, 153, 152, 153];
+  } else if (payOpts.rfid) {
+    paymentConf = [153, 153, 153, 153, 152];
+  } else {
+    // Default single active channel is UPI
+    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
+  }
 
-  // Springs configuration array:
-  // Multi: [ [springno, enab/disab (152/153), stock_cap, stock_set, item_no, item_price], ... ]
-  const springConf = machine.springs.map((s) => [
-    s.spring_number,
-    s.is_enabled ? 152 : 153,
-    s.capacity,
-    s.current_stock,
-    s.item_number,
-    Number(s.price),
-  ]);
+  const springConf = machine.springs.length > 0
+    ? machine.springs.map((s) => [
+        s.spring_number,
+        s.is_enabled ? 152 : 153,
+        s.current_stock ?? 5,
+        s.item_number ?? s.spring_number,
+        Number(s.price) || 5,
+      ])
+    : [
+        [1, 152, 5, 1, 5],
+        [2, 152, 5, 1, 5],
+        [3, 152, 5, 1, 5],
+        [4, 152, 5, 1, 5],
+      ];
 
-  // Dual format payload (Text keys for backend + numeric protocol tags for microcontroller)
   const configPayload = {
-    vend_id: vendorId,
-    vendor_id: vendorId,
-    machineId: machineId,
-    machine_id: machineId,
-    machine_type: machine.machine_type,
-    topic_id: 'config_topic',
-    config_topic: {
-      admin_flag: cfg?.admin_flag || 200,
-      user_flag: cfg?.user_flag || 200,
-      general_conf: generalConf,
-      paymentconfig: paymentConf,
-      Springconfig: springConf,
-    },
-    // Numeric protocol tags from JSON Document_2.0 & Care_sago_Json_2.0
     '1002': vendorId,
     '1001': machineId,
-    '1004': machine.machine_type,
+    '1004': machine.machine_type || 'VNDUPI',
     '1003': '1503',
     '1503': {
-      admin_flag: 200,
-      user_flag: 200,
+      '1050': cfg?.admin_flag ?? 200,
+      '1051': cfg?.user_flag ?? 200,
       '1032': generalConf,
       '1005': paymentConf,
       '1024': springConf,
@@ -680,11 +1102,25 @@ export async function publishMachineConfiguration(
 
   const pubTopic = `caresago/vmcpub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(configPayload));
-  console.log(`[MQTT] Published remote hardware configuration to topic: ${pubTopic}`);
+  console.log(`📤 [MQTT] [Step 2] Published Full hardware configuration (1503) to topic: ${pubTopic}`);
 }
 
 /**
- * Publishes Dispense / Vending Command over MQTT
+ * Publishes Dispense / Vending Command over MQTT:
+ * Exact Dispense Request Payload:
+ * {
+ *   "1001": "TESTINGTZ009",
+ *   "1002": "TRANSZIO2025",
+ *   "1004": "VNDUPI",
+ *   "1003": "1500",
+ *   "1500": {
+ *     "1006": "TXN-20261102-0001",
+ *     "1055": "02112026",
+ *     "1052": "UTR123456789",
+ *     "1005": 1,
+ *     "1007": 1
+ *   }
+ * }
  */
 export async function publishDispenseCommand(
   machineId: string,
@@ -692,37 +1128,29 @@ export async function publishDispenseCommand(
   transactionId: string,
   amount: number,
   utrNo: string = '',
-  paymentCategory: number = 155
+  paymentCategory: number = 1
 ) {
-  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const now = new Date();
+  const day = String(now.getDate()).padStart(2, '0');
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const year = String(now.getFullYear());
+  const timestamp = `${day}${month}${year}`;
 
-  // Payload matching Sheet 2 ("Disp JSON")
   const dispensePayload = {
-    vendor_id: vendorId,
-    machine_id: machineId,
-    'Topic sub id': 'Vending request',
-    'Vending request': {
-      transzion_id: transactionId,
-      time_stamp: timestamp,
-      'UPR_ No': utrNo || transactionId.slice(-8),
-      'Payment categroy': paymentCategory,
-      'Order payment value': amount,
-    },
-    // Numeric protocol tags
-    '1002': vendorId,
     '1001': machineId,
-    '1003': 1500,
+    '1002': vendorId,
+    '1004': 'VNDUPI',
+    '1003': '1500',
     '1500': {
-      '1004': 'VNDUPI',
       '1006': transactionId,
       '1055': timestamp,
-      '1052': utrNo || transactionId.slice(-8),
-      '1005': paymentCategory,
+      '1052': utrNo || `UTR${Date.now().toString().slice(-9)}`,
+      '1005': paymentCategory, // 1 (Coin), 2 (Cash), 3 (UPI), or 155, 156, 157
       '1007': amount,
     },
   };
 
   const pubTopic = `caresago/vmcpub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(dispensePayload));
-  console.log(`[MQTT] Published dispense command to ${pubTopic} for transaction: ${transactionId}`);
+  console.log(`📤 [MQTT] Dispense request (1500) published to ${pubTopic} for transaction: ${transactionId}`);
 }

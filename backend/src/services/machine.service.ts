@@ -1,7 +1,15 @@
 import { prisma } from '../config/database';
 import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
-import { publishMachineConfiguration, publishDispenseCommand, publishStaticQrToMachine } from '../mqtt/mqttHandlers';
+import {
+  publishMachineConfiguration,
+  publishDispenseCommand,
+  publishStaticQrToMachine,
+  publishConfigModel1_Flags,
+  publishConfigModel2_General,
+  publishConfigModel3_Payment,
+  publishConfigModel4_Springs,
+} from '../mqtt/mqttHandlers';
 import { authorizationService } from './authorization.service';
 import { auditService } from './audit.service';
 
@@ -41,7 +49,11 @@ export interface UpdateMachineConfigParams {
   stock_check?: boolean;
   error_auto?: boolean;
   error_timeout?: number;
+  admin_flag?: number;
+  user_flag?: number;
+  model_type?: 'MODEL_1' | 'MODEL_2' | 'MODEL_3' | 'MODEL_4' | 'FULL';
   payment_options?: {
+    payment_type?: string;
     free_vend?: boolean;
     upi?: boolean;
     coin?: boolean;
@@ -49,6 +61,8 @@ export interface UpdateMachineConfigParams {
     rfid?: boolean;
     upi_category?: number;
     qr_format?: 'STRING' | 'ARRAY';
+    payment_detail_id?: number | null;
+    static_qr_url?: string | null;
   };
 }
 
@@ -201,7 +215,8 @@ export class MachineService {
         image_url: params.image_url,
         assigned_user_id: params.assigned_user_id || creatorId,
         created_by: creatorId,
-        status: 'ACTIVE',
+        status: 'OFFLINE',
+        last_heartbeat: null,
       },
     });
 
@@ -296,6 +311,12 @@ export class MachineService {
       data: updated,
     });
 
+    // When machine status changes, send Model 1 (Flags: 1050/1051)
+    if (params.status) {
+      const flagVal = params.status === 'ONLINE' ? 200 : 201;
+      await publishConfigModel1_Flags(id, machine.machine_id, machine.vendor_id, flagVal, flagVal);
+    }
+
     await auditService.recordHistory({
       entity_type: 'MACHINE',
       entity_id: id,
@@ -386,6 +407,8 @@ export class MachineService {
           stock_check: params.stock_check ?? existingConfig.stock_check,
           error_auto: params.error_auto ?? existingConfig.error_auto,
           error_timeout: params.error_timeout ?? existingConfig.error_timeout,
+          admin_flag: params.admin_flag ?? existingConfig.admin_flag,
+          user_flag: params.user_flag ?? existingConfig.user_flag,
           payment_options: paymentOptionsMerged,
         },
       });
@@ -404,22 +427,94 @@ export class MachineService {
           stock_check: params.stock_check ?? true,
           error_auto: params.error_auto ?? true,
           error_timeout: params.error_timeout ?? 1,
+          admin_flag: params.admin_flag ?? 200,
+          user_flag: params.user_flag ?? 200,
           payment_options: paymentOptionsMerged,
         },
       });
     }
 
-    // Auto-sync configuration to hardware over MQTT
-    await publishMachineConfiguration(machine.id, machine.machine_id, machine.vendor_id);
+    // Sync to hardware over MQTT based on individual changes:
+    const hasFlagsChanges = Boolean(params.admin_flag !== undefined || params.user_flag !== undefined);
+    const hasPaymentChanges = Boolean(params.payment_options !== undefined);
+    const hasGeneralChanges = Boolean(
+      params.product_mode !== undefined ||
+      params.item_vend_select !== undefined ||
+      params.spring_support !== undefined ||
+      params.quantity_max !== undefined ||
+      params.auto_vend !== undefined ||
+      params.drop_sensor !== undefined ||
+      params.stock_visible !== undefined ||
+      params.stock_check !== undefined ||
+      params.error_auto !== undefined ||
+      params.error_timeout !== undefined
+    );
+
+    let updatedModelName = 'FULL';
+    let updatedPayloadForLog: Record<string, unknown> = {};
+
+    if (params.model_type === 'MODEL_1' || (hasFlagsChanges && !hasPaymentChanges && !hasGeneralChanges)) {
+      // Model 1: Admin / User Flags only (1050 / 1051)
+      updatedModelName = 'MODEL_1_FLAGS';
+      updatedPayloadForLog = {
+        admin_flag: updatedConfig.admin_flag,
+        user_flag: updatedConfig.user_flag,
+      };
+      await publishConfigModel1_Flags(
+        machine.id,
+        machine.machine_id,
+        machine.vendor_id,
+        updatedConfig.admin_flag,
+        updatedConfig.user_flag
+      );
+    } else if (params.model_type === 'MODEL_3' || (hasPaymentChanges && !hasGeneralChanges && !hasFlagsChanges)) {
+      // Model 3: Payment Configuration only (1005)
+      updatedModelName = 'MODEL_3_PAYMENT';
+      updatedPayloadForLog = {
+        payment_options: params.payment_options || paymentOptionsMerged,
+      };
+      await publishConfigModel3_Payment(machine.id, machine.machine_id, machine.vendor_id);
+
+      // Auto-push Static QR if static UPI mode (155 or 158) is configured
+      const mergedOpts = (paymentOptionsMerged || {}) as any;
+      if (mergedOpts.upi && [155, 158].includes(Number(mergedOpts.upi_category))) {
+        await publishStaticQrToMachine(machine.id, machine.machine_id, machine.vendor_id, Number(mergedOpts.upi_category));
+      }
+    } else if (params.model_type === 'MODEL_2' || (hasGeneralChanges && !hasPaymentChanges && !hasFlagsChanges)) {
+      // Model 2: General Configuration only (1032)
+      updatedModelName = 'MODEL_2_GENERAL';
+      updatedPayloadForLog = {
+        product_mode: updatedConfig.product_mode,
+        item_vend_select: updatedConfig.item_vend_select,
+        spring_support: updatedConfig.spring_support,
+        quantity_max: updatedConfig.quantity_max,
+        drop_sensor: updatedConfig.drop_sensor,
+        auto_vend: updatedConfig.auto_vend,
+        stock_visible: updatedConfig.stock_visible,
+        stock_check: updatedConfig.stock_check,
+        error_auto: updatedConfig.error_auto,
+        error_timeout: updatedConfig.error_timeout,
+      };
+      await publishConfigModel2_General(machine.id, machine.machine_id, machine.vendor_id);
+    } else {
+      // Full Configuration
+      updatedModelName = 'FULL';
+      updatedPayloadForLog = {
+        admin_flag: updatedConfig.admin_flag,
+        user_flag: updatedConfig.user_flag,
+        product_mode: updatedConfig.product_mode,
+        payment_options: paymentOptionsMerged,
+      };
+      await publishMachineConfiguration(machine.id, machine.machine_id, machine.vendor_id);
+    }
 
     await auditService.recordHistory({
       entity_type: 'MACHINE_CONFIG',
       entity_id: machine.id,
-      action: 'MACHINE_CONFIG_UPDATED',
-      old_data: existingConfig,
-      new_data: updatedConfig,
+      action: `CONFIG_UPDATED_${updatedModelName}`,
+      new_data: updatedPayloadForLog,
       changed_by: updaterId,
-      message: `Hardware configuration updated for machine '${machine.machine_name}' (${machine.machine_id})`,
+      message: `Hardware configuration (${updatedModelName}) updated for machine '${machine.machine_name}' (${machine.machine_id})`,
     });
 
     return updatedConfig;
@@ -459,10 +554,26 @@ export class MachineService {
    * Pushes static QR update to hardware and updates verified qr_data in DB
    */
   async updateStaticQr(machineDbId: number) {
-    const machine = await prisma.machine.findUnique({ where: { id: machineDbId } });
+    const machine = await prisma.machine.findUnique({
+      where: { id: machineDbId },
+      include: { config: true },
+    });
     if (!machine || machine.deleted_at) throw new Error('Machine not found');
 
-    const result = await publishStaticQrToMachine(machine.id, machine.machine_id, machine.vendor_id);
+    const payOpts = (machine.config?.payment_options as any) || {};
+    const upiCategory = Number(payOpts.upi_category || 155);
+    const isStatic = upiCategory === 155 || upiCategory === 158;
+
+    if (!isStatic) {
+      return {
+        success: false,
+        qr_url: '',
+        machine_id: machine.machine_id,
+        message: `Machine is configured for Dynamic UPI (${upiCategory === 156 ? '156 - Dynamic M1 Hex' : '157 - Dynamic M2 String'}). Static QR is only synced when Static UPI (155 Static Mono / 158 Static Color) is enabled.`,
+      };
+    }
+
+    const result = await publishStaticQrToMachine(machine.id, machine.machine_id, machine.vendor_id, upiCategory);
     return {
       success: true,
       ...result,

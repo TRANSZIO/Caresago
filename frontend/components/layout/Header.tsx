@@ -59,7 +59,7 @@ export function Header() {
 
         {/* Modern Live Date & Time Display (CPIP Style) */}
         {time && (
-          <div className="hidden md:flex items-center gap-2.5 rounded-xl bg-slate-100/60 dark:bg-slate-800/40 px-3 py-1.5 border border-slate-200/60 dark:border-slate-800/60 text-xs font-medium transition-all hover:bg-slate-100 dark:hover:bg-slate-800/60">
+          <div className="hidden md:flex items-center gap-2.5 rounded-xl bg-slate-100/60 dark:bg-slate-800/40 px-3 py-1.5 border border-slate-200/60 dark:border-slate-800/60 text-sm font-medium transition-all hover:bg-slate-100 dark:hover:bg-slate-800/60">
             <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
               <Calendar className="h-3.5 w-3.5 text-emerald-500" />
               <span>{formattedDate}</span>

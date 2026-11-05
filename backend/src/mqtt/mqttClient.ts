@@ -82,7 +82,7 @@ class MQTTService {
   /**
    * Publishes message to a target topic (restricted exclusively to caresago/vmcpub/+)
    */
-  publish(topic: string, message: string, qos: 0 | 1 | 2 = 1): Promise<void> {
+  publish(topic: string, message: string | any, qos: 0 | 1 | 2 = 1): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.client || !this.client.connected) {
         console.warn(`[MQTT] Client not connected. Cannot publish to ${topic}`);
@@ -95,12 +95,24 @@ class MQTTService {
         targetTopic = targetTopic.replace('caresago/vmcsub/', 'caresago/vmcpub/');
       }
 
-      this.client.publish(targetTopic, message, { qos }, (err) => {
+      const payloadStr = typeof message === 'string' ? message : JSON.stringify(message);
+
+      this.client.publish(targetTopic, payloadStr, { qos }, (err) => {
         if (err) {
-          console.error(`[MQTT] Publish error on ${targetTopic}:`, err);
+          console.error(`❌ Failed to publish to ${targetTopic}:`, err);
           return reject(err);
         }
-        console.log(`📤 [MQTT] Published message to topic: ${targetTopic}`);
+
+        let prettyPayload: string;
+        try {
+          const parsed = typeof message === 'string' ? JSON.parse(message) : message;
+          prettyPayload = JSON.stringify(parsed, null, 2);
+        } catch {
+          prettyPayload = payloadStr;
+        }
+
+        console.log(`\n[${new Date().toISOString()}] 📤 Published response to ${targetTopic}`);
+        console.log(`📦 Payload:`, prettyPayload);
         resolve();
       });
     });

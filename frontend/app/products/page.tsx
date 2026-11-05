@@ -111,9 +111,6 @@ function ProductsContent() {
 
   return (
     <div className="w-full space-y-4 pb-4">
-      {/* Standardized Breadcrumbs */}
-      <PageBreadcrumbs items={[{ label: 'Products' }]} />
-
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -123,7 +120,7 @@ function ProductsContent() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight m-0">
-                Product Catalog
+                All Products
               </h1>
               {isSuperAdmin ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
@@ -137,7 +134,7 @@ function ProductsContent() {
               )}
             </div>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">
-              Manage products items. Pricing and slot mappings are assigned at individual machine coils.
+              Manage the products
             </p>
           </div>
         </div>
@@ -272,10 +269,12 @@ function ProductsContent() {
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 px-4 text-center w-14">S/NO</th>
-                  <th className="py-2.5 px-4">PRODUCT DETAILS</th>
+                  <th className="py-2.5 px-4 text-center w-14">SN</th>
+                  <th className="py-2.5 px-4">PRODUCT NAME</th>
+                  <th className="py-2.5 px-4 text-right">PRICE (₹)</th>
+                  <th className="py-2.5 px-4 text-center">STOCK</th>
                   <th className="py-2.5 px-4">CATEGORY</th>
-                  {isSuperAdmin && <th className="py-2.5 px-4">CREATED BY / OEM</th>}
+                  <th className="py-2.5 px-4">CREATED BY</th>
                   <th className="py-2.5 px-4 text-center">STATUS</th>
                   <th className="py-2.5 px-4 text-right">ACTIONS</th>
                 </tr>
@@ -286,12 +285,12 @@ function ProductsContent() {
                     key={prod.id}
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                   >
-                    {/* S/NO */}
+                    {/* SN */}
                     <td className="py-3 px-4 text-center font-bold text-slate-400 dark:text-slate-500">
                       {(page - 1) * pageSize + index + 1}
                     </td>
 
-                    {/* Product Details with Avatar / Thumbnail */}
+                    {/* Product Name */}
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0 overflow-hidden">
@@ -322,6 +321,18 @@ function ProductsContent() {
                       </div>
                     </td>
 
+                    {/* Default Price */}
+                    <td className="py-3 px-4 text-right">
+                      <span className="font-bold text-slate-900 dark:text-white font-mono">
+                        ₹{Number(prod.price || 0).toFixed(2)}
+                      </span>
+                    </td>
+
+                    {/* Stock */}
+                    <td className="py-3 px-4 text-center font-bold text-slate-700 dark:text-slate-300">
+                      {prod._count?.springs ? `${prod._count.springs} Spirals` : 'Catalog'}
+                    </td>
+
                     {/* Category */}
                     <td className="py-3 px-4">
                       <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
@@ -329,32 +340,30 @@ function ProductsContent() {
                       </span>
                     </td>
 
-                    {/* Created By / OEM (Visible to Super Admin) */}
-                    {isSuperAdmin && (
-                      <td className="py-3 px-4">
-                        {prod.creator ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                            <User className="h-3 w-3 text-teal-500" />
-                            {prod.creator.full_name || prod.creator.username}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-slate-400 font-mono italic">
-                            Platform
-                          </span>
-                        )}
-                      </td>
-                    )}
+                    {/* Created By */}
+                    <td className="py-3 px-4">
+                      {prod.creator ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                          <User className="h-3 w-3 text-teal-500" />
+                          {prod.creator.full_name || prod.creator.username}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400 font-mono italic">
+                          Platform
+                        </span>
+                      )}
+                    </td>
 
                     {/* Status */}
                     <td className="py-3 px-4 text-center">
                       <span
-                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
+                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider ${
                           prod.status === 'ACTIVE'
                             ? 'text-emerald-500 bg-emerald-500/10 border border-emerald-500/20'
                             : 'text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
                         }`}
                       >
-                        {prod.status}
+                        {prod.status === 'ACTIVE' ? 'Active' : 'Inactive'}
                       </span>
                     </td>
 

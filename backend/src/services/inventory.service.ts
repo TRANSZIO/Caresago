@@ -2,6 +2,7 @@ import { prisma } from '../config/database';
 import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
 import { publishMachineConfiguration } from '../mqtt/mqttHandlers';
+import { auditService } from './audit.service';
 
 export interface UpdateSpringParams {
   is_enabled?: boolean;
@@ -77,8 +78,23 @@ export class InventoryService {
       data: updated,
     });
 
-    // Sync to hardware board
-    await publishMachineConfiguration(spring.machine.id, spring.machine.machine_id, spring.machine.vendor_id);
+    // Sync to hardware board (Model 4: Springs / Inventory Config)
+    await publishMachineConfiguration(spring.machine.id, spring.machine.machine_id, spring.machine.vendor_id, 'MODEL_4');
+
+    await auditService.recordHistory({
+      entity_type: 'MACHINE_SPRING',
+      entity_id: spring.id,
+      action: 'CONFIG_UPDATED_MODEL_4_SPRINGS',
+      new_data: {
+        spring_number: spring.spring_number,
+        price: updated.price,
+        capacity: updated.capacity,
+        current_stock: updated.current_stock,
+        item_number: updated.item_number,
+        is_enabled: updated.is_enabled,
+      },
+      message: `Spiral coil #${spring.spring_number} updated for machine ${spring.machine.machine_id}`,
+    });
 
     return updated;
   }
@@ -111,7 +127,7 @@ export class InventoryService {
       data: { springId, newStock: targetStock },
     });
 
-    await publishMachineConfiguration(spring.machine.id, spring.machine.machine_id, spring.machine.vendor_id);
+    await publishMachineConfiguration(spring.machine.id, spring.machine.machine_id, spring.machine.vendor_id, 'MODEL_4');
 
     return updated;
   }
@@ -140,7 +156,7 @@ export class InventoryService {
       data: { machineId, allRefilled: true },
     });
 
-    await publishMachineConfiguration(machine.id, machine.machine_id, machine.vendor_id);
+    await publishMachineConfiguration(machine.id, machine.machine_id, machine.vendor_id, 'MODEL_4');
 
     return { success: true, message: 'All machine springs refilled to maximum capacity.' };
   }

@@ -9,6 +9,7 @@ import { ConfirmModal } from '../../../components/common/ConfirmModal';
 import { PageBreadcrumbs } from '../../../components/common/PageBreadcrumbs';
 import { vendingService } from '../../../services/vending.service';
 import { userService } from '../../../services/user.service';
+import { paymentService } from '../../../services/payment.service';
 import { MachineSpringItem } from '../../../types/vending';
 import { useAuth } from '../../../providers/AuthProvider';
 import {
@@ -19,21 +20,29 @@ import {
   QrCode,
   MapPin,
   Sliders,
-  Layers,
   User as UserIcon,
   UserPlus,
   Search,
   RefreshCw,
   Edit,
-  Send,
   Trash2,
   Activity,
   CreditCard,
   ShieldAlert,
+  ShieldCheck,
   ExternalLink,
   Package,
   X,
+  Coins,
+  Banknote,
+  Radio,
+  Check,
+  Info,
+  Sparkles,
+  Building2,
+  Layers,
 } from 'lucide-react';
+import { SpiralIcon } from '../../../components/common/SpiralIcon';
 
 export default function MachineDetailsPage() {
   return (
@@ -65,10 +74,22 @@ function MachineDetailsContent() {
   const isSuperAdmin = currentUser?.roles?.includes('SUPER_ADMIN') || currentUser?.username === 'superadmin';
   const isOem = currentUser?.roles?.includes('OEM');
   const isManager = currentUser?.roles?.includes('MANAGER');
-  const canManageMachines = isSuperAdmin || isOem || isManager;
+  const isAdmin = currentUser?.roles?.includes('ADMIN');
+  const canManageMachines = isSuperAdmin || isOem || isManager || isAdmin;
 
-  const initialTab = (searchParams.get('tab') as 'overview' | 'config' | 'springs' | 'alarms') || 'overview';
-  const [activeTab, setActiveTab] = useState<'overview' | 'config' | 'springs' | 'alarms'>(initialTab);
+  type MachineTab = 'overview' | 'general' | 'payment' | 'springs' | 'alarms';
+  const rawTab = searchParams.get('tab');
+  const initialTab: MachineTab =
+    rawTab === 'config' || rawTab === 'general'
+      ? 'general'
+      : rawTab === 'payment'
+      ? 'payment'
+      : rawTab === 'springs'
+      ? 'springs'
+      : rawTab === 'alarms'
+      ? 'alarms'
+      : 'overview';
+  const [activeTab, setActiveTab] = useState<MachineTab>(initialTab);
 
   const [currentTime, setCurrentTime] = useState(Date.now());
   useEffect(() => {
@@ -109,7 +130,11 @@ function MachineDetailsContent() {
   const [springItemNumber, setSpringItemNumber] = useState<number>(1);
   const [springIsEnabled, setSpringIsEnabled] = useState<boolean>(true);
 
-  // Config Form State
+  // Model 1: Admin & User Status Flags (Tags 1050 & 1051)
+  const [cfgAdminFlag, setCfgAdminFlag] = useState<number>(200);
+  const [cfgUserFlag, setCfgUserFlag] = useState<number>(200);
+
+  // Model 2: General Config Form State (Tag 1032)
   const [cfgProductMode, setCfgProductMode] = useState<'MULTI' | 'SINGLE'>('MULTI');
   const [cfgItemVendSelect, setCfgItemVendSelect] = useState<number>(1);
   const [cfgSpringSupport, setCfgSpringSupport] = useState<number>(4);
@@ -120,13 +145,14 @@ function MachineDetailsContent() {
   const [cfgStockCheck, setCfgStockCheck] = useState<boolean>(true);
   const [cfgErrorAuto, setCfgErrorAuto] = useState<boolean>(true);
   const [cfgErrorTimeout, setCfgErrorTimeout] = useState<number>(1);
-  const [cfgFreeVend, setCfgFreeVend] = useState<boolean>(false);
-  const [cfgUpi, setCfgUpi] = useState<boolean>(true);
+
+  // Model 3: Payment Options State (Tag 1005) - Mutually Exclusive Single Select
+  type PaymentChannel = 'UPI' | 'COIN' | 'CASH' | 'RFID' | 'FREE_VEND';
+  const [selectedPaymentChannel, setSelectedPaymentChannel] = useState<PaymentChannel>('UPI');
   const [cfgUpiCategory, setCfgUpiCategory] = useState<number>(155);
   const [cfgQrFormat, setCfgQrFormat] = useState<'STRING' | 'ARRAY'>('ARRAY');
-  const [cfgCoin, setCfgCoin] = useState<boolean>(false);
-  const [cfgCash, setCfgCash] = useState<boolean>(false);
-  const [cfgRfid, setCfgRfid] = useState<boolean>(false);
+  const [selectedPaymentDetailId, setSelectedPaymentDetailId] = useState<number | ''>('');
+  const [cfgStaticQrUrl, setCfgStaticQrUrl] = useState<string>('');
 
   // Fetch Single Machine Details
   const { data: machine, isLoading, isError, refetch } = useQuery({
@@ -134,6 +160,22 @@ function MachineDetailsContent() {
     queryFn: () => vendingService.getMachineById(id),
     enabled: !!id && !isNaN(id),
   });
+
+  // Fetch Payment Configurations for User/Merchant Credentials Selector
+  const { data: paymentConfigs, isLoading: isLoadingPaymentConfigs } = useQuery({
+    queryKey: ['payment-configs-machine', id],
+    queryFn: () => paymentService.listPaymentConfigs(),
+    enabled: !!id,
+  });
+
+  const isAssignedUser = Boolean(
+    machine?.assigned_user_id && currentUser?.id && machine.assigned_user_id === currentUser.id
+  );
+  const canUpdateStatus = canManageMachines || isAssignedUser;
+
+  const showBothStatuses = isSuperAdmin;
+  const showUserStatusOnly = !isSuperAdmin && isAssignedUser;
+  const showAdminStatusOnly = !isSuperAdmin && !isAssignedUser && (isAdmin || isOem || isManager);
 
   // Fetch Products Catalog for Spring Assignment
   const { data: productsData } = useQuery({
@@ -159,6 +201,9 @@ function MachineDetailsContent() {
   useEffect(() => {
     if (machine?.config) {
       const cfg = machine.config;
+      setCfgAdminFlag(cfg.admin_flag ?? 200);
+      setCfgUserFlag(cfg.user_flag ?? 200);
+
       setCfgProductMode(cfg.product_mode || 'MULTI');
       setCfgItemVendSelect(cfg.item_vend_select || 1);
       setCfgSpringSupport(cfg.spring_support || 4);
@@ -170,30 +215,64 @@ function MachineDetailsContent() {
       setCfgErrorAuto(cfg.error_auto ?? true);
       setCfgErrorTimeout(cfg.error_timeout ?? 1);
 
-      const payOpts = cfg.payment_options || {};
-      setCfgFreeVend(payOpts.free_vend ?? false);
-      setCfgUpi(payOpts.upi ?? true);
-      setCfgUpiCategory(payOpts.upi_category || 155);
-      setCfgQrFormat(payOpts.qr_format || 'ARRAY');
-      setCfgCoin(payOpts.coin ?? false);
-      setCfgCash(payOpts.cash ?? false);
-      setCfgRfid(payOpts.rfid ?? false);
+      const payOpts = (cfg.payment_options as any) || {};
+      let channel: PaymentChannel = 'UPI';
+      if (payOpts.free_vend) channel = 'FREE_VEND';
+      else if (payOpts.coin) channel = 'COIN';
+      else if (payOpts.cash) channel = 'CASH';
+      else if (payOpts.rfid) channel = 'RFID';
+      else channel = 'UPI';
+      setSelectedPaymentChannel(channel);
+
+      const upiCat = Number(payOpts.upi_category) || 155;
+      setCfgUpiCategory(upiCat);
+      setCfgQrFormat(upiCat === 157 || upiCat === 158 ? 'STRING' : 'ARRAY');
+      setSelectedPaymentDetailId(payOpts.payment_detail_id ? Number(payOpts.payment_detail_id) : '');
+      setCfgStaticQrUrl(payOpts.static_qr_url || machine.qr_data || '');
     }
   }, [machine]);
 
-  // Mutations
-  const updateConfigMutation = useMutation({
+  // Status Flags Mutation
+  const updateFlagsMutation = useMutation({
+    mutationFn: (payload: { admin_flag?: number; user_flag?: number }) =>
+      vendingService.updateMachineConfig(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
+      showNotice('Machine status updated successfully.');
+    },
+    onError: () => {
+      showNotice('Not reached machine.');
+    },
+  });
+
+  // Model 2: General Configuration Mutation (Tag 1032)
+  const updateGeneralConfigMutation = useMutation({
     mutationFn: (payload: any) => vendingService.updateMachineConfig(id, payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['machines'] });
       queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
-      showNotice('CareSago 2.0 configuration saved & broadcasted over MQTT (Tags 1032 & 1005).');
+      showNotice('General Configuration updated successfully.');
     },
-    onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Failed to save configuration.');
+    onError: () => {
+      showNotice('Not reached machine.');
     },
   });
 
+  // Model 3: Payment Configuration Mutation (Tag 1005)
+  const updatePaymentConfigMutation = useMutation({
+    mutationFn: (payload: any) => vendingService.updateMachineConfig(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
+      showNotice('Payment Configuration updated successfully.');
+    },
+    onError: () => {
+      showNotice('Not reached machine.');
+    },
+  });
+
+  // Model 4: Springs Configuration Mutation (Tag 1024)
   const updateSpringMutation = useMutation({
     mutationFn: ({ springId, payload }: { springId: number; payload: Partial<MachineSpringItem> }) =>
       vendingService.updateSpring(springId, payload),
@@ -201,10 +280,10 @@ function MachineDetailsContent() {
       queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
       setEditingSpring(null);
-      showNotice('Coil product assignment & inventory updated and synced via MQTT (Topic 1024).');
+      showNotice('Spiral configuration updated successfully.');
     },
-    onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Failed to update spring coil.');
+    onError: () => {
+      showNotice('Not reached machine.');
     },
   });
 
@@ -213,31 +292,22 @@ function MachineDetailsContent() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
-      showNotice('All spring coils refilled to 100% capacity and broadcasted to machine.');
+      showNotice('All spirals refilled successfully.');
     },
-    onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Failed to refill coils.');
-    },
-  });
-
-  const syncConfigMutation = useMutation({
-    mutationFn: () => vendingService.syncMachineConfig(id),
-    onSuccess: () => {
-      showNotice('Remote hardware configuration pushed to machine over MQTT (Topic 1024/1032).');
-    },
-    onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Configuration sync failed.');
+    onError: () => {
+      showNotice('Not reached machine.');
     },
   });
 
   const updateStaticQrMutation = useMutation({
     mutationFn: () => vendingService.updateStaticQr(id),
-    onSuccess: (res) => {
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
       queryClient.invalidateQueries({ queryKey: ['machine', id] });
-      showNotice(`Static QR code synced to machine and verified in database! (${res.qr_url || 'Active'})`);
+      showNotice('Static QR updated and verified on hardware.');
     },
-    onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Failed to sync static QR to machine.');
+    onError: () => {
+      showNotice('Not reached machine.');
     },
   });
 
@@ -271,8 +341,21 @@ function MachineDetailsContent() {
     },
   });
 
-  const handleSaveConfig = () => {
-    updateConfigMutation.mutate({
+  const handleSaveFlags = () => {
+    const payload: { admin_flag?: number; user_flag?: number } = {};
+    if (showBothStatuses) {
+      payload.admin_flag = Number(cfgAdminFlag);
+      payload.user_flag = Number(cfgUserFlag);
+    } else if (showUserStatusOnly) {
+      payload.user_flag = Number(cfgUserFlag);
+    } else {
+      payload.admin_flag = Number(cfgAdminFlag);
+    }
+    updateFlagsMutation.mutate(payload);
+  };
+
+  const handleSaveGeneralConfig = () => {
+    updateGeneralConfigMutation.mutate({
       product_mode: cfgProductMode,
       item_vend_select: Number(cfgItemVendSelect) || 1,
       spring_support: Number(cfgSpringSupport) || 4,
@@ -283,14 +366,59 @@ function MachineDetailsContent() {
       stock_check: cfgStockCheck,
       error_auto: cfgErrorAuto,
       error_timeout: Number(cfgErrorTimeout) || 1,
+    });
+  };
+
+  const handleUpiCategorySelect = (category: number) => {
+    setCfgUpiCategory(category);
+    setCfgQrFormat(category === 157 || category === 158 ? 'STRING' : 'ARRAY');
+  };
+
+  const handleAutoFillStaticQr = () => {
+    if (!selectedPaymentDetailId) {
+      showNotice('Please select a Merchant Payment Account first.');
+      return;
+    }
+    const selectedDetail = paymentConfigs?.find((p) => p.id === Number(selectedPaymentDetailId));
+    if (selectedDetail) {
+      let vpa = selectedDetail.merchant_id;
+      if (!vpa.includes('@')) vpa = `${vpa}@okaxis`;
+      const name = selectedDetail.user?.full_name || selectedDetail.user?.username || 'CareSago Vending';
+      const url = `upi://pay?pa=${vpa}&pn=${encodeURIComponent(name)}&cu=INR`;
+      setCfgStaticQrUrl(url);
+      showNotice('Static UPI deep-link URL generated from merchant account.');
+    }
+  };
+
+  const handleSavePaymentConfig = () => {
+    if (selectedPaymentChannel === 'UPI') {
+      const isDynamic = cfgUpiCategory === 156 || cfgUpiCategory === 157;
+      const isStatic = cfgUpiCategory === 155 || cfgUpiCategory === 158;
+
+      if (isDynamic && !selectedPaymentDetailId) {
+        showNotice('Please select a Merchant Payment Account before enabling Dynamic UPI.');
+        return;
+      }
+
+      if (isStatic && !cfgStaticQrUrl?.trim()) {
+        showNotice('Please enter or generate a Static QR URL before saving Static UPI.');
+        return;
+      }
+    }
+
+    updatePaymentConfigMutation.mutate({
+      model_type: 'MODEL_3',
       payment_options: {
-        free_vend: cfgFreeVend,
-        upi: cfgUpi,
-        upi_category: Number(cfgUpiCategory) || 155,
-        qr_format: cfgQrFormat,
-        coin: cfgCoin,
-        cash: cfgCash,
-        rfid: cfgRfid,
+        payment_type: selectedPaymentChannel,
+        free_vend: selectedPaymentChannel === 'FREE_VEND',
+        upi: selectedPaymentChannel === 'UPI',
+        upi_category: selectedPaymentChannel === 'UPI' ? Number(cfgUpiCategory) : 155,
+        qr_format: (cfgUpiCategory === 157 || cfgUpiCategory === 158) ? 'STRING' : 'ARRAY',
+        coin: selectedPaymentChannel === 'COIN',
+        cash: selectedPaymentChannel === 'CASH',
+        rfid: selectedPaymentChannel === 'RFID',
+        payment_detail_id: selectedPaymentDetailId ? Number(selectedPaymentDetailId) : null,
+        static_qr_url: cfgStaticQrUrl?.trim() || null,
       },
     });
   };
@@ -405,13 +533,13 @@ function MachineDetailsContent() {
                 {machine.machine_id}
               </span>
               <span
-                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider ${
                   isOnline
                     ? 'text-emerald-500 bg-emerald-500/10 border border-emerald-500/20'
                     : 'text-red-500 bg-red-500/10 border border-red-500/20'
                 }`}
               >
-                {isOnline ? 'ONLINE' : 'OFFLINE'}
+                {isOnline ? 'Online' : 'Offline'}
               </span>
             </div>
 
@@ -431,11 +559,11 @@ function MachineDetailsContent() {
                 className={`flex items-center gap-1 text-xs transition ${
                   canManageMachines ? 'hover:text-teal-500 cursor-pointer' : ''
                 }`}
-                title={canManageMachines ? 'Click to assign or reassign user' : undefined}
+                title={canManageMachines ? 'Click to assign or reassign' : undefined}
               >
                 <UserIcon className="h-3 w-3 text-slate-400" />
                 <span className={machine.assigned_user ? 'font-semibold text-slate-700 dark:text-slate-300' : 'text-amber-500 font-bold underline decoration-dashed'}>
-                  {machine.assigned_user?.full_name || machine.assigned_user?.username || 'Unassigned (Assign User)'}
+                  {machine.assigned_user?.full_name || machine.assigned_user?.username || 'Unassigned (Assign To)'}
                 </span>
               </button>
             </div>
@@ -449,32 +577,12 @@ function MachineDetailsContent() {
               type="button"
               onClick={() => setAssignModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer border border-emerald-500/20"
-              title="Assign this machine to a manager, operator, or user"
+              title="Assign this machine"
             >
               <UserPlus className="h-3.5 w-3.5 text-emerald-500" />
-              <span>{machine.assigned_user ? 'Change User' : 'Assign User'}</span>
+              <span>{machine.assigned_user ? 'Change Assign To' : 'Assign To'}</span>
             </button>
           )}
-
-          <button
-            onClick={() => syncConfigMutation.mutate()}
-            disabled={syncConfigMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-teal-600 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer disabled:opacity-50"
-            title="Push 1024 & 1032 remote config over MQTT"
-          >
-            <Sliders className={`h-3.5 w-3.5 ${syncConfigMutation.isPending ? 'animate-spin' : ''}`} />
-            <span>Push to MQTT</span>
-          </button>
-
-          <button
-            onClick={() => updateStaticQrMutation.mutate()}
-            disabled={updateStaticQrMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer disabled:opacity-50 border border-teal-500/20"
-            title="Push Static QR code to machine and verify in database"
-          >
-            <QrCode className={`h-3.5 w-3.5 ${updateStaticQrMutation.isPending ? 'animate-spin' : ''}`} />
-            <span>{updateStaticQrMutation.isPending ? 'Syncing QR...' : 'Update Static QR'}</span>
-          </button>
 
           {canManageMachines && (
             <Link
@@ -519,19 +627,31 @@ function MachineDetailsContent() {
             }`}
           >
             <Activity className="h-4 w-4" />
-            <span>Overview & Live Status</span>
+            <span>Overview</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('config')}
+            onClick={() => setActiveTab('general')}
             className={`py-3.5 flex items-center gap-2 border-b-2 transition cursor-pointer shrink-0 ${
-              activeTab === 'config'
+              activeTab === 'general'
                 ? 'border-teal-500 text-teal-600 dark:text-teal-400'
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
             <Sliders className="h-4 w-4" />
-            <span>CareSago 2.0 Hardware Config</span>
+            <span>General Config</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('payment')}
+            className={`py-3.5 flex items-center gap-2 border-b-2 transition cursor-pointer shrink-0 ${
+              activeTab === 'payment'
+                ? 'border-teal-500 text-teal-600 dark:text-teal-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <CreditCard className="h-4 w-4" />
+            <span>Payment Config</span>
           </button>
 
           <button
@@ -542,8 +662,8 @@ function MachineDetailsContent() {
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
-            <Layers className="h-4 w-4" />
-            <span>Springs & Product Coils</span>
+            <SpiralIcon className="h-4 w-4" />
+            <span>Product & Spirals</span>
           </button>
 
           <button
@@ -555,7 +675,7 @@ function MachineDetailsContent() {
             }`}
           >
             <ShieldAlert className="h-4 w-4" />
-            <span>Hardware Alarms & Faults</span>
+            <span>Alarms & Warnings</span>
             {machine.errors && machine.errors.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-red-500 text-white font-black">
                 {machine.errors.length}
@@ -573,34 +693,34 @@ function MachineDetailsContent() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
                   <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    Hardware Status
+                    Machine Status
                   </span>
                   <div className="flex items-center gap-2 mt-1">
                     <span className={`h-2.5 w-2.5 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
                     <span className="text-sm font-black text-slate-900 dark:text-white">
-                      {isOnline ? 'ONLINE' : 'OFFLINE'}
+                      {isOnline ? 'Online' : 'Offline'}
                     </span>
                   </div>
                   <span className="text-[10px] text-slate-500 mt-1 block">
-                    Last ping: {machine.last_heartbeat ? new Date(machine.last_heartbeat).toLocaleTimeString() : 'Never'}
+                    Enabled • Last ping: {machine.last_heartbeat ? new Date(machine.last_heartbeat).toLocaleTimeString() : 'Never'}
                   </span>
                 </div>
 
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
                   <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    Product Coils
+                    Spirals
                   </span>
                   <div className="text-base font-black text-slate-900 dark:text-white mt-1">
-                    {machine.springs?.length || 0} Springs
+                    {machine.springs?.length || 0} Spirals
                   </div>
                   <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold mt-1 block">
-                    Mode: {machine.config?.product_mode || 'MULTI'}
+                    Mode: {machine.config?.product_mode === 'SINGLE' ? 'Single' : 'Multi'}
                   </span>
                 </div>
 
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
                   <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    Stock Capacity
+                    Total Stock
                   </span>
                   {(() => {
                     const totalCap = machine.springs?.reduce((acc, s) => acc + (s.capacity || 0), 0) || 0;
@@ -624,7 +744,7 @@ function MachineDetailsContent() {
 
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
                   <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    Active Alarms
+                    Active Warnings
                   </span>
                   <div className="flex items-center gap-1.5 text-base font-black text-slate-900 dark:text-white mt-1">
                     <ShieldAlert
@@ -636,21 +756,21 @@ function MachineDetailsContent() {
                     href="/errors"
                     className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold mt-1 flex items-center gap-1 hover:underline"
                   >
-                    <span>View Alarms</span>
+                    <span>View Alarms - Warnings</span>
                     <ExternalLink className="h-3 w-3" />
                   </Link>
                 </div>
               </div>
 
-              {/* Machine Specs Card */}
+              {/* Machine Site Info Card */}
               <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
                 <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                  Hardware & Deployment Specifications
+                  Machine Site info
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-400">Machine Hardware ID</span>
+                      <span className="text-slate-400">Unique Machine ID</span>
                       <span className="font-mono font-bold text-slate-900 dark:text-white">
                         {machine.machine_id}
                       </span>
@@ -666,7 +786,7 @@ function MachineDetailsContent() {
                       <span className="font-bold text-orange-500">{machine.machine_type}</span>
                     </div>
                     <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-400">Ownership Model</span>
+                      <span className="text-slate-400">Machine Revenue Model</span>
                       <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">
                         {machine.model_type || 'rental'}
                       </span>
@@ -675,7 +795,7 @@ function MachineDetailsContent() {
 
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-400">Assigned Manager / User</span>
+                      <span className="text-slate-400">Assign To</span>
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-teal-600 dark:text-teal-400">
                           {machine.assigned_user?.full_name || machine.assigned_user?.username || 'Unassigned'}
@@ -692,7 +812,7 @@ function MachineDetailsContent() {
                       </div>
                     </div>
                     <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-400">Deployment Location</span>
+                      <span className="text-slate-400">Location info</span>
                       <span className="text-slate-800 dark:text-slate-200">
                         {machine.location || 'Not configured'}
                       </span>
@@ -717,101 +837,172 @@ function MachineDetailsContent() {
                 </div>
               </div>
 
-              {/* Payment & Static QR Verification Card */}
+              {/* Machine Operational Status */}
               <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                    <QrCode className="h-4 w-4 text-teal-500" />
-                    <span>Payment & Static QR Telemetry Verification</span>
-                  </h4>
-                  <button
-                    onClick={() => updateStaticQrMutation.mutate()}
-                    disabled={updateStaticQrMutation.isPending}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${updateStaticQrMutation.isPending ? 'animate-spin' : ''}`} />
-                    <span>Verify & Sync to Hardware</span>
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-400">Payment Channel</span>
-                      <span className="font-bold text-slate-800 dark:text-slate-200">
-                        {machine.config?.payment_options?.upi !== false ? 'UPI Enabled' : 'Cash / Coin'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-400">UPI Mode</span>
-                      <span className="font-semibold text-teal-600 dark:text-teal-400">
-                        {machine.config?.payment_options?.upi_category === 155
-                          ? 'Static QR'
-                          : machine.config?.payment_options?.upi_category === 156
-                          ? 'Dynamic M1'
-                          : machine.config?.payment_options?.upi_category === 157
-                          ? 'Dynamic M2'
-                          : 'Standard UPI'}
-                      </span>
-                    </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                      <ShieldCheck className="h-4 w-4 text-teal-500" />
+                      <span>Machine Status</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {showBothStatuses
+                        ? 'Operational permissions for administrators and assigned users.'
+                        : 'Enable or disable machine operational status.'}
+                    </p>
                   </div>
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-400">Hardware Static QR Status</span>
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        machine.qr_data
-                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                          : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                      }`}>
-                        {machine.qr_data ? 'Verified & Stored on Machine' : 'Not Yet Synced'}
-                      </span>
-                    </div>
-                    {machine.qr_data && (
-                      <div className="py-1">
-                        <span className="text-slate-400 block text-[10px]">Verified UPI Link:</span>
-                        <code className="font-mono text-[10px] text-slate-700 dark:text-slate-300 break-all bg-slate-50 dark:bg-slate-800 p-1.5 rounded block mt-0.5">
-                          {machine.qr_data}
-                        </code>
+                </div>
+
+                <div
+                  className={`grid gap-4 pt-1 ${
+                    showBothStatuses ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 max-w-md'
+                  }`}
+                >
+                  {/* Admin Status: Shown for Super Admin OR other Admin / OEM / Manager */}
+                  {(showBothStatuses || showAdminStatusOnly) && (
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <span className="font-bold text-xs text-slate-900 dark:text-white block">
+                          {showBothStatuses ? 'Admin Status' : 'Status'}
+                        </span>
+                        <span className="text-[10px] text-slate-400 block mt-0.5">
+                          {showBothStatuses
+                            ? 'Administrative master control'
+                            : 'Machine operational permission'}
+                        </span>
                       </div>
-                    )}
-                  </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            cfgAdminFlag === 200
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                              : 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20'
+                          }`}
+                        >
+                          {cfgAdminFlag === 200 ? 'Enabled' : 'Disabled'}
+                        </span>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={cfgAdminFlag === 200}
+                          disabled={!canUpdateStatus}
+                          onClick={() => setCfgAdminFlag(cfgAdminFlag === 200 ? 201 : 200)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                            cfgAdminFlag === 200 ? 'bg-teal-500' : 'bg-slate-300 dark:bg-slate-700'
+                          }`}
+                          title={`Toggle ${showBothStatuses ? 'Admin Status' : 'Status'}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                              cfgAdminFlag === 200 ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* User Status: Shown for Super Admin OR Assigned User */}
+                  {(showBothStatuses || showUserStatusOnly) && (
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <span className="font-bold text-xs text-slate-900 dark:text-white block">
+                          {showBothStatuses ? 'User Status' : 'Status'}
+                        </span>
+                        <span className="text-[10px] text-slate-400 block mt-0.5">
+                          {showBothStatuses
+                            ? 'Operator and user service control'
+                            : 'Machine operational permission'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            cfgUserFlag === 200
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                              : 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20'
+                          }`}
+                        >
+                          {cfgUserFlag === 200 ? 'Enabled' : 'Disabled'}
+                        </span>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={cfgUserFlag === 200}
+                          disabled={!canUpdateStatus}
+                          onClick={() => setCfgUserFlag(cfgUserFlag === 200 ? 201 : 200)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                            cfgUserFlag === 200 ? 'bg-teal-500' : 'bg-slate-300 dark:bg-slate-700'
+                          }`}
+                          title={`Toggle ${showBothStatuses ? 'User Status' : 'Status'}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                              cfgUserFlag === 200 ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
+
+                {canUpdateStatus && (
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={handleSaveFlags}
+                      disabled={updateFlagsMutation.isPending}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white font-bold rounded-xl shadow transition cursor-pointer disabled:opacity-50 text-xs"
+                    >
+                      <ShieldCheck className={`h-4 w-4 ${updateFlagsMutation.isPending ? 'animate-spin' : ''}`} />
+                      <span>{updateFlagsMutation.isPending ? 'Saving...' : 'Save Status'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* TAB 2: CARE SAGO 2.0 HARDWARE CONFIG */}
-          {activeTab === 'config' && (
+          {/* TAB 2: GENERAL CONFIG */}
+          {activeTab === 'general' && (
             <div className="space-y-6">
-              <div className="p-4 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-900 dark:text-teal-300">
-                <p className="font-bold flex items-center gap-2">
-                  <Sliders className="h-4 w-4 text-teal-500" />
-                  CareSago Protocol Version 2.0 (Tags 1032 & 1005)
-                </p>
-                <p className="text-[11px] mt-1 text-slate-600 dark:text-slate-400">
-                  Configure vending mode (150 Multi vs 151 Single), sensor flags, and active payment
-                  channels. Saving automatically formats payload into numeric protocol arrays and broadcasts
-                  to topic <code className="font-mono text-teal-600 dark:text-teal-400">caresago/vmcpub/{machine.machine_id}</code>.
-                </p>
+              <div className="p-4 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-900 dark:text-teal-300 flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <p className="font-bold flex items-center gap-2 text-sm">
+                    <Sliders className="h-4 w-4 text-teal-500" />
+                    General Configuration
+                  </p>
+                  <p className="text-[11px] mt-0.5 text-slate-600 dark:text-slate-400">
+                    Sensor, motor mechanics, and vend selection parameters.
+                  </p>
+                </div>
               </div>
 
-              {/* Mode and General Controls */}
+              {/* General Options */}
               <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
                 <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                  General Hardware Controls (Tag 1032)
+                  General Vend & Mechanical Parameters
                 </h4>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                      Vending Product Mode
+                      Select product Type
                     </label>
                     <select
                       value={cfgProductMode}
                       onChange={(e) => setCfgProductMode(e.target.value as any)}
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold"
                     >
-                      <option value="MULTI">150 - MULTI PRODUCT VEND</option>
-                      <option value="SINGLE">151 - SINGLE PRODUCT VEND</option>
+                      <option value="MULTI">Multi Product Vend</option>
+                      <option value="SINGLE">Single Product Vend</option>
                     </select>
                   </div>
 
@@ -831,7 +1022,7 @@ function MachineDetailsContent() {
 
                   <div>
                     <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                      Max Dispense Quantity (qty_max)
+                      Max Dispense Quantity
                     </label>
                     <input
                       type="number"
@@ -844,23 +1035,8 @@ function MachineDetailsContent() {
                   </div>
                 </div>
 
-                {/* Sensor & Firmware Flags */}
+                {/* Sensor & General Options Checkboxes */}
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={cfgDropSensor}
-                      onChange={(e) => setCfgDropSensor(e.target.checked)}
-                      className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
-                    />
-                    <div>
-                      <span className="font-bold block text-slate-900 dark:text-white">Drop Sensor</span>
-                      <span className="text-[10px] text-slate-400">
-                        {cfgDropSensor ? '152 (Enabled)' : '153 (Disabled)'}
-                      </span>
-                    </div>
-                  </label>
-
                   <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 cursor-pointer">
                     <input
                       type="checkbox"
@@ -869,10 +1045,8 @@ function MachineDetailsContent() {
                       className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
                     />
                     <div>
-                      <span className="font-bold block text-slate-900 dark:text-white">Auto Vend</span>
-                      <span className="text-[10px] text-slate-400">
-                        {cfgAutoVend ? '152 (Enabled)' : '153 (Disabled)'}
-                      </span>
+                      <span className="font-bold block text-slate-900 dark:text-white">Auto vend</span>
+                      <span className="text-[10px] text-slate-400">Automatic dispensing</span>
                     </div>
                   </label>
 
@@ -885,9 +1059,7 @@ function MachineDetailsContent() {
                     />
                     <div>
                       <span className="font-bold block text-slate-900 dark:text-white">Stock Visible</span>
-                      <span className="text-[10px] text-slate-400">
-                        {cfgStockVisible ? '152 (Enabled)' : '153 (Disabled)'}
-                      </span>
+                      <span className="text-[10px] text-slate-400">Display stock level</span>
                     </div>
                   </label>
 
@@ -900,9 +1072,20 @@ function MachineDetailsContent() {
                     />
                     <div>
                       <span className="font-bold block text-slate-900 dark:text-white">Stock Check</span>
-                      <span className="text-[10px] text-slate-400">
-                        {cfgStockCheck ? '152 (Enabled)' : '153 (Disabled)'}
-                      </span>
+                      <span className="text-[10px] text-slate-400">Verify stock on vend</span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cfgDropSensor}
+                      onChange={(e) => setCfgDropSensor(e.target.checked)}
+                      className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
+                    />
+                    <div>
+                      <span className="font-bold block text-slate-900 dark:text-white">Drop Sensor</span>
+                      <span className="text-[10px] text-slate-400">Detection sensor</span>
                     </div>
                   </label>
 
@@ -914,152 +1097,39 @@ function MachineDetailsContent() {
                       className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
                     />
                     <div>
-                      <span className="font-bold block text-slate-900 dark:text-white">Error Auto</span>
-                      <span className="text-[10px] text-slate-400">
-                        {cfgErrorAuto ? '152 (Enabled)' : '153 (Disabled)'}
-                      </span>
+                      <span className="font-bold block text-slate-900 dark:text-white">Auto Recovery</span>
+                      <span className="text-[10px] text-slate-400">Automatic fault reset</span>
                     </div>
                   </label>
 
-                  <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
-                    <span className="font-bold block text-slate-900 dark:text-white">Error Timeout</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={60}
-                      value={cfgErrorTimeout}
-                      onChange={(e) => setCfgErrorTimeout(Number(e.target.value))}
-                      className="w-full mt-1 px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-xs font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Payment Configuration Card */}
-              <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-                <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                  <CreditCard className="h-4 w-4 text-teal-500" />
-                  Payment Protocol Channels (Tag 1005)
-                </h4>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {/* UPI */}
-                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-2">
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span className="font-bold text-slate-900 dark:text-white">UPI QR Dynamic Vend</span>
+                  {cfgErrorAuto && (
+                    <div className="p-2.5 rounded-xl border border-teal-500/30 bg-teal-50/40 dark:bg-teal-950/20">
+                      <span className="font-bold block text-slate-900 dark:text-white">Error Timeout (Min)</span>
                       <input
-                        type="checkbox"
-                        checked={cfgUpi}
-                        onChange={(e) => setCfgUpi(e.target.checked)}
-                        className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={cfgErrorTimeout}
+                        onChange={(e) => setCfgErrorTimeout(Number(e.target.value))}
+                        className="w-full mt-1 px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-xs font-mono"
                       />
-                    </label>
-                    {cfgUpi && (
-                      <div className="space-y-2 pt-1 border-t border-slate-200/50 dark:border-slate-700/50">
-                        <div>
-                          <label className="text-[10px] text-slate-400 font-semibold block mb-1">
-                            UPI Protocol Mode (Tag 1005 / Sheet 1)
-                          </label>
-                          <select
-                            value={cfgUpiCategory}
-                            onChange={(e) => setCfgUpiCategory(Number(e.target.value))}
-                            className="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
-                          >
-                            <option value={155}>155 - Static QR (Fixed Merchant VPA)</option>
-                            <option value={156}>156 - Dynamic M1 (Unique Txn Order)</option>
-                            <option value={157}>157 - Dynamic M2 (Dynamic Amount)</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] text-slate-400 font-semibold block mb-1">
-                            QR Transmission Format (Tag 1057)
-                          </label>
-                          <select
-                            value={cfgQrFormat}
-                            onChange={(e) => setCfgQrFormat(e.target.value as 'STRING' | 'ARRAY')}
-                            className="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300"
-                          >
-                            <option value="ARRAY">Option 2: Byte Array ([117, 112, 105, ...] - Recommended for LCD)</option>
-                            <option value="STRING">Option 1: Plain URL String ("upi://pay?...")</option>
-                          </select>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Free Vend */}
-                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between">
-                    <div>
-                      <span className="font-bold block text-slate-900 dark:text-white">Free Vend</span>
-                      <span className="text-[10px] text-slate-400">Zero-cost dispense</span>
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={cfgFreeVend}
-                      onChange={(e) => setCfgFreeVend(e.target.checked)}
-                      className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
-                    />
-                  </div>
-
-                  {/* Coin */}
-                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between">
-                    <div>
-                      <span className="font-bold block text-slate-900 dark:text-white">Coin Acceptor</span>
-                      <span className="text-[10px] text-slate-400">Mechanical coin slot</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={cfgCoin}
-                      onChange={(e) => setCfgCoin(e.target.checked)}
-                      className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
-                    />
-                  </div>
-
-                  {/* Cash */}
-                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between">
-                    <div>
-                      <span className="font-bold block text-slate-900 dark:text-white">Cash / Note</span>
-                      <span className="text-[10px] text-slate-400">Currency note validator</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={cfgCash}
-                      onChange={(e) => setCfgCash(e.target.checked)}
-                      className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
-                    />
-                  </div>
-
-                  {/* RFID */}
-                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between">
-                    <div>
-                      <span className="font-bold block text-slate-900 dark:text-white">RFID Card</span>
-                      <span className="text-[10px] text-slate-400">Smartcard / badge pass</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={cfgRfid}
-                      onChange={(e) => setCfgRfid(e.target.checked)}
-                      className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
-                    />
-                  </div>
+                  )}
                 </div>
               </div>
 
-              {/* Save Config Button */}
+              {/* Save General Config Button */}
               {canManageMachines && (
                 <div className="flex justify-end pt-2">
                   <button
                     type="button"
-                    onClick={handleSaveConfig}
-                    disabled={updateConfigMutation.isPending}
+                    onClick={handleSaveGeneralConfig}
+                    disabled={updateGeneralConfigMutation.isPending}
                     className="inline-flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white font-bold rounded-xl shadow transition cursor-pointer disabled:opacity-50"
                   >
-                    <Sliders className="h-4 w-4" />
+                    <Sliders className={`h-4 w-4 ${updateGeneralConfigMutation.isPending ? 'animate-spin' : ''}`} />
                     <span>
-                      {updateConfigMutation.isPending
-                        ? 'Broadcasting to MQTT...'
-                        : 'Save & Push Configuration over MQTT'}
+                      {updateGeneralConfigMutation.isPending ? 'Saving...' : 'Save General Config'}
                     </span>
                   </button>
                 </div>
@@ -1067,16 +1137,627 @@ function MachineDetailsContent() {
             </div>
           )}
 
-          {/* TAB 3: SPRINGS & PRODUCT COILS */}
+          {/* TAB 3: PAYMENT CONFIG */}
+          {activeTab === 'payment' && (
+            <div className="space-y-6">
+              {/* Header Info Banner */}
+              <div className="p-4 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-900 dark:text-teal-300 flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <p className="font-bold flex items-center gap-2 text-sm">
+                    <CreditCard className="h-4 w-4 text-teal-500" />
+                    Payment Configuration (Model 3 — Tag 1005)
+                  </p>
+                  <p className="text-[11px] mt-0.5 text-slate-600 dark:text-slate-400">
+                    CareSago 2.0 single-active payment channel, 4-tier UPI protocol selection (Static Mono/Color vs Dynamic M1/M2), merchant credential linking, and automated refunds.
+                  </p>
+                </div>
+              </div>
+
+              {/* Card 1: Single Payment Channel Selector (Mutually Exclusive) */}
+              <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                      <CreditCard className="h-4 w-4 text-teal-500" />
+                      Active Payment Method (Single-Select)
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Only one payment option can be active at a time. Activating one automatically disables all other channels.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+                    Active: {selectedPaymentChannel}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  {/* UPI */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPaymentChannel('UPI')}
+                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                      selectedPaymentChannel === 'UPI'
+                        ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className={`p-2 rounded-lg ${selectedPaymentChannel === 'UPI' ? 'bg-teal-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        <QrCode className="h-4 w-4" />
+                      </div>
+                      <div className={`h-4 w-4 rounded-full border flex items-center justify-center ${
+                        selectedPaymentChannel === 'UPI'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}>
+                        {selectedPaymentChannel === 'UPI' && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="font-bold text-xs block text-slate-900 dark:text-white">UPI Payment</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 block">
+                        Static or Dynamic QR on screen/board
+                      </span>
+                    </div>
+                  </button>
+
+                  {/* Coin */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPaymentChannel('COIN')}
+                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                      selectedPaymentChannel === 'COIN'
+                        ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className={`p-2 rounded-lg ${selectedPaymentChannel === 'COIN' ? 'bg-teal-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        <Coins className="h-4 w-4" />
+                      </div>
+                      <div className={`h-4 w-4 rounded-full border flex items-center justify-center ${
+                        selectedPaymentChannel === 'COIN'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}>
+                        {selectedPaymentChannel === 'COIN' && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="font-bold text-xs block text-slate-900 dark:text-white">Coin Acceptor</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 block">
+                        Electronic coin pulse validator
+                      </span>
+                    </div>
+                  </button>
+
+                  {/* Cash */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPaymentChannel('CASH')}
+                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                      selectedPaymentChannel === 'CASH'
+                        ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className={`p-2 rounded-lg ${selectedPaymentChannel === 'CASH' ? 'bg-teal-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        <Banknote className="h-4 w-4" />
+                      </div>
+                      <div className={`h-4 w-4 rounded-full border flex items-center justify-center ${
+                        selectedPaymentChannel === 'CASH'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}>
+                        {selectedPaymentChannel === 'CASH' && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="font-bold text-xs block text-slate-900 dark:text-white">Cash Validator</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 block">
+                        Paper note validator
+                      </span>
+                    </div>
+                  </button>
+
+                  {/* RFID */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPaymentChannel('RFID')}
+                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                      selectedPaymentChannel === 'RFID'
+                        ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className={`p-2 rounded-lg ${selectedPaymentChannel === 'RFID' ? 'bg-teal-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        <Radio className="h-4 w-4" />
+                      </div>
+                      <div className={`h-4 w-4 rounded-full border flex items-center justify-center ${
+                        selectedPaymentChannel === 'RFID'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}>
+                        {selectedPaymentChannel === 'RFID' && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="font-bold text-xs block text-slate-900 dark:text-white">RFID / Badge</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 block">
+                        Smartcard contactless badge reader
+                      </span>
+                    </div>
+                  </button>
+
+                  {/* Free Vend */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPaymentChannel('FREE_VEND')}
+                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                      selectedPaymentChannel === 'FREE_VEND'
+                        ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className={`p-2 rounded-lg ${selectedPaymentChannel === 'FREE_VEND' ? 'bg-teal-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        <CheckCircle2 className="h-4 w-4" />
+                      </div>
+                      <div className={`h-4 w-4 rounded-full border flex items-center justify-center ${
+                        selectedPaymentChannel === 'FREE_VEND'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}>
+                        {selectedPaymentChannel === 'FREE_VEND' && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="font-bold text-xs block text-slate-900 dark:text-white">Free Vend</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 block">
+                        Zero cost testing or promotional vend
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Card 2: Merchant Payment Credentials Selector */}
+              <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                      <ShieldCheck className="h-4 w-4 text-teal-500" />
+                      Merchant Payment Account & Credentials
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Select which user&apos;s verified credentials power Dynamic QR generation, receive UPI settlements, and process automated refunds on dispense failures.
+                    </p>
+                  </div>
+                  {selectedPaymentDetailId && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-xs font-bold">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                      Account Linked
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="md:col-span-2 space-y-2">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                      Select Merchant Account (Users with Configured Payment Credentials)
+                    </label>
+                    <select
+                      value={selectedPaymentDetailId}
+                      onChange={(e) => setSelectedPaymentDetailId(e.target.value ? Number(e.target.value) : '')}
+                      className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    >
+                      <option value="">-- Select Merchant Payment Details --</option>
+                      {paymentConfigs
+                        ?.filter((c) => c.status === 'ACTIVE')
+                        ?.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.user?.full_name || c.user?.username || `User #${c.user_id}`} ({c.provider}) — Merchant/VPA: {c.merchant_id}
+                          </option>
+                        ))}
+                    </select>
+
+                    {/* Hint / Warning depending on selection */}
+                    {selectedPaymentChannel === 'UPI' && (cfgUpiCategory === 156 || cfgUpiCategory === 157) && !selectedPaymentDetailId && (
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1.5 mt-1">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        Dynamic UPI requires selecting a merchant account before enabling or saving.
+                      </p>
+                    )}
+                    {selectedPaymentChannel === 'UPI' && (cfgUpiCategory === 155 || cfgUpiCategory === 158) && (
+                      <p className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-1">
+                        <Info className="h-3.5 w-3.5 shrink-0 text-teal-500" />
+                        Selected merchant account will be credited and used to execute automated refunds if vend fails.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Summary of chosen merchant account */}
+                  <div className="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col justify-between text-xs">
+                    {(() => {
+                      const selectedConfig = paymentConfigs?.find((c) => c.id === Number(selectedPaymentDetailId));
+                      if (!selectedConfig) {
+                        return (
+                          <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 py-3">
+                            <Building2 className="h-6 w-6 stroke-1 mb-1" />
+                            <span className="text-[11px]">No merchant account chosen</span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-400 text-[10px]">Merchant / VPA</span>
+                            <span className="font-mono font-bold text-slate-800 dark:text-slate-200 text-[11px] truncate max-w-[150px]">
+                              {selectedConfig.merchant_id}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-400 text-[10px]">Gateway Provider</span>
+                            <span className="font-bold text-teal-600 dark:text-teal-400 text-[11px]">
+                              {selectedConfig.provider}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-400 text-[10px]">Environment</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-semibold text-slate-700 dark:text-slate-300">
+                              {selectedConfig.environment}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
+                            <span className="text-slate-400 text-[10px]">Owner</span>
+                            <span className="font-medium text-slate-700 dark:text-slate-300 text-[11px]">
+                              {selectedConfig.user?.full_name || selectedConfig.user?.username}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 3: When UPI is active -> 4 Protocol Options */}
+              {selectedPaymentChannel === 'UPI' && (
+                <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                      <QrCode className="h-4 w-4 text-teal-500" />
+                      UPI Protocol Mode (Choose 1 of 4 Options)
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Select how the machine handles QR payment codes: Static (Fixed QR stored on hardware) or Dynamic (Generated on-demand per vend transaction).
+                    </p>
+                  </div>
+
+                  {/* Section A: Static UPI (2 Options) */}
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                        Group A: Static UPI (Fixed Pre-Configured QR on Hardware)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {/* Option 1: Static Mono (155) */}
+                      <button
+                        type="button"
+                        onClick={() => handleUpiCategorySelect(155)}
+                        className={`p-4 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                          cfgUpiCategory === 155
+                            ? 'border-teal-500 bg-teal-50/40 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-xs text-slate-900 dark:text-white">Static Mono</span>
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 font-bold">
+                                Code 155
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-slate-500 font-semibold mt-0.5 block">
+                              Hex / Byte Array Format (ARRAY)
+                            </span>
+                          </div>
+                          <div className={`h-4 w-4 rounded-full border shrink-0 flex items-center justify-center ${
+                            cfgUpiCategory === 155
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-slate-300 dark:border-slate-600'
+                          }`}>
+                            {cfgUpiCategory === 155 && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Pre-programs static UPI deep link converted to ASCII byte array. Best for 0.96&quot;/1.3&quot; Monochrome OLED displays.
+                        </p>
+                      </button>
+
+                      {/* Option 2: Static Color Screen (158) */}
+                      <button
+                        type="button"
+                        onClick={() => handleUpiCategorySelect(158)}
+                        className={`p-4 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                          cfgUpiCategory === 158
+                            ? 'border-teal-500 bg-teal-50/40 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-xs text-slate-900 dark:text-white">Static Color Screen</span>
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 font-bold">
+                                Code 158
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-slate-500 font-semibold mt-0.5 block">
+                              Direct String Format (STRING)
+                            </span>
+                          </div>
+                          <div className={`h-4 w-4 rounded-full border shrink-0 flex items-center justify-center ${
+                            cfgUpiCategory === 158
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-slate-300 dark:border-slate-600'
+                          }`}>
+                            {cfgUpiCategory === 158 && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Pre-programs static UPI deep link transmitted as a direct raw URL string (<code className="text-[10px]">upi://pay?...</code>). Best for TFT color displays.
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Section B: Dynamic UPI (2 Options) */}
+                  <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center justify-between">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                        Group B: Dynamic UPI (On-Demand Per-Transaction Server QR)
+                      </span>
+                      {!selectedPaymentDetailId && (
+                        <span className="text-[10px] text-amber-500 font-bold flex items-center gap-1">
+                          <AlertTriangle className="h-3 w-3" />
+                          Requires merchant account selection above
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {/* Option 3: Dynamic M1 (156) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!selectedPaymentDetailId) {
+                            showNotice('Please select a Merchant Payment Account above first.');
+                            return;
+                          }
+                          handleUpiCategorySelect(156);
+                        }}
+                        className={`p-4 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                          cfgUpiCategory === 156
+                            ? 'border-teal-500 bg-teal-50/40 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                        } ${!selectedPaymentDetailId ? 'opacity-70' : ''}`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-xs text-slate-900 dark:text-white">Dynamic M1 (Hex/Array)</span>
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 font-bold">
+                                Code 156
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-slate-500 font-semibold mt-0.5 block">
+                              Hex / Byte Array Format (ARRAY)
+                            </span>
+                          </div>
+                          <div className={`h-4 w-4 rounded-full border shrink-0 flex items-center justify-center ${
+                            cfgUpiCategory === 156
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-slate-300 dark:border-slate-600'
+                          }`}>
+                            {cfgUpiCategory === 156 && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          On price selection, machine requests dynamic QR (<code className="text-[10px]">1501</code>). Server generates unique transaction QR and returns byte array.
+                        </p>
+                      </button>
+
+                      {/* Option 4: Dynamic M2 (157) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!selectedPaymentDetailId) {
+                            showNotice('Please select a Merchant Payment Account above first.');
+                            return;
+                          }
+                          handleUpiCategorySelect(157);
+                        }}
+                        className={`p-4 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                          cfgUpiCategory === 157
+                            ? 'border-teal-500 bg-teal-50/40 dark:bg-teal-950/20 ring-2 ring-teal-500/20 shadow-sm'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/20 hover:border-slate-300 dark:hover:border-slate-700'
+                        } ${!selectedPaymentDetailId ? 'opacity-70' : ''}`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-xs text-slate-900 dark:text-white">Dynamic M2 (Color String)</span>
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 font-bold">
+                                Code 157
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-slate-500 font-semibold mt-0.5 block">
+                              Direct String Format (STRING)
+                            </span>
+                          </div>
+                          <div className={`h-4 w-4 rounded-full border shrink-0 flex items-center justify-center ${
+                            cfgUpiCategory === 157
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-slate-300 dark:border-slate-600'
+                          }`}>
+                            {cfgUpiCategory === 157 && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          On price selection, machine requests dynamic QR (<code className="text-[10px]">1501</code>). Server generates unique transaction QR and returns direct string.
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Card 4: Static QR Configuration & Board Verification (Visible for 155 & 158) */}
+              {selectedPaymentChannel === 'UPI' && (cfgUpiCategory === 155 || cfgUpiCategory === 158) && (
+                <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                        <QrCode className="h-4 w-4 text-teal-500" />
+                        Static QR Code Deep-Link URL
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Define or auto-generate the fixed UPI payment URL stored on the machine hardware.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAutoFillStaticQr}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-teal-500" />
+                        Auto-Fill from Merchant Account
+                      </button>
+
+                      {canManageMachines && (
+                        <button
+                          type="button"
+                          onClick={() => updateStaticQrMutation.mutate()}
+                          disabled={updateStaticQrMutation.isPending}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 shadow"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${updateStaticQrMutation.isPending ? 'animate-spin' : ''}`} />
+                          <span>{updateStaticQrMutation.isPending ? 'Pushing...' : 'Push & Verify to Board'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                      Static QR String URL (<code className="text-teal-600 dark:text-teal-400">upi://pay?...</code>)
+                    </label>
+                    <input
+                      type="text"
+                      value={cfgStaticQrUrl}
+                      onChange={(e) => setCfgStaticQrUrl(e.target.value)}
+                      placeholder="upi://pay?pa=merchant@upi&pn=MerchantName&cu=INR"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                  </div>
+
+                  {/* Telemetry verification view */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs py-1 border-b border-slate-100 dark:border-slate-800">
+                        <span className="text-slate-400">Hardware Verification</span>
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          machine.qr_data
+                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                            : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                        }`}>
+                          {machine.qr_data ? 'Verified & Stored on Machine' : 'Not Yet Synced'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs py-1">
+                        <span className="text-slate-400">Transmission Format</span>
+                        <span className="font-mono text-xs font-bold text-teal-600 dark:text-teal-400">
+                          {cfgUpiCategory === 158 ? 'Direct String (158)' : 'ASCII Byte Array (155)'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="text-xs space-y-1">
+                      <span className="text-slate-400 block text-[10px]">Active Board QR Payload:</span>
+                      <code className="font-mono text-[10px] text-slate-700 dark:text-slate-300 break-all bg-slate-50 dark:bg-slate-800 p-2 rounded-lg block">
+                        {machine.qr_data || cfgStaticQrUrl || 'No QR configured'}
+                      </code>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Card 5: Dynamic UPI Information & Automated Refund Safeguards (Visible for 156 & 157) */}
+              {selectedPaymentChannel === 'UPI' && (cfgUpiCategory === 156 || cfgUpiCategory === 157) && (
+                <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-teal-500" />
+                    Dynamic UPI Real-Time Flow & Automated Refund Safeguards
+                  </h4>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800 space-y-1">
+                      <span className="font-bold text-slate-900 dark:text-white block text-[11px]">1. Board Request</span>
+                      <p className="text-[10px] text-slate-500">Machine issues <code className="text-teal-600">1501</code> request with item price.</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800 space-y-1">
+                      <span className="font-bold text-slate-900 dark:text-white block text-[11px]">2. Dynamic QR</span>
+                      <p className="text-[10px] text-slate-500">CareSago creates pending txn with selected merchant credentials.</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800 space-y-1">
+                      <span className="font-bold text-slate-900 dark:text-white block text-[11px]">3. 1510 Dispatch</span>
+                      <p className="text-[10px] text-slate-500">Dispatched as {cfgUpiCategory === 157 ? 'String (157)' : 'Hex Array (156)'}.</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800 space-y-1">
+                      <span className="font-bold text-slate-900 dark:text-white block text-[11px]">4. Auto Refund</span>
+                      <p className="text-[10px] text-slate-500">Failed dispense triggers automated refund back to customer source.</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Save Payment Configuration Action Button */}
+              {canManageMachines && (
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={handleSavePaymentConfig}
+                    disabled={updatePaymentConfigMutation.isPending}
+                    className="inline-flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white font-bold rounded-xl shadow transition cursor-pointer disabled:opacity-50"
+                  >
+                    <CreditCard className={`h-4 w-4 ${updatePaymentConfigMutation.isPending ? 'animate-spin' : ''}`} />
+                    <span>
+                      {updatePaymentConfigMutation.isPending ? 'Saving...' : 'Save Payment Config'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: PRODUCT AND SPIRAL */}
           {activeTab === 'springs' && (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                    Spring Coils & Product Mapping (Tag 1024)
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                    <SpiralIcon className="h-4 w-4 text-teal-500" />
+                    Product and Spiral
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Assign inventory products to physical coils, set unit prices, stock limits, and refill status.
+                    Spirals Slot Capacity, Stock fill.
                   </p>
                 </div>
 
@@ -1087,7 +1768,7 @@ function MachineDetailsContent() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 shadow"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${refillAllMutation.isPending ? 'animate-spin' : ''}`} />
-                    <span>Refill All Springs to 100%</span>
+                    <span>Refill All Spirals to 100%</span>
                   </button>
                 )}
               </div>
@@ -1096,14 +1777,14 @@ function MachineDetailsContent() {
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-wider text-slate-500">
-                      <th className="py-2.5 px-3 text-center">SPRING #</th>
-                      <th className="py-2.5 px-3">ASSIGNED PRODUCT</th>
-                      <th className="py-2.5 px-3 text-center">ITEM NO</th>
-                      <th className="py-2.5 px-3">STOCK LEVEL</th>
-                      <th className="py-2.5 px-3">PRICE (₹)</th>
-                      <th className="py-2.5 px-3 text-center">ENABLED</th>
-                      <th className="py-2.5 px-3 text-center">STATUS</th>
-                      {canManageMachines && <th className="py-2.5 px-3 text-center">ACTIONS</th>}
+                      <th className="py-2.5 px-3 text-center">Spiral #</th>
+                      <th className="py-2.5 px-3">Assigned Product</th>
+                      <th className="py-2.5 px-3 text-center">Item No</th>
+                      <th className="py-2.5 px-3">Stock Level</th>
+                      <th className="py-2.5 px-3">Price (₹)</th>
+                      <th className="py-2.5 px-3 text-center">Enabled</th>
+                      <th className="py-2.5 px-3 text-center">Status</th>
+                      {canManageMachines && <th className="py-2.5 px-3 text-center">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1160,7 +1841,7 @@ function MachineDetailsContent() {
                                 spring.is_enabled ? 'bg-emerald-500/10 text-emerald-500' : 'bg-red-500/10 text-red-500'
                               }`}
                             >
-                              {spring.is_enabled ? '152 (YES)' : '153 (NO)'}
+                              {spring.is_enabled ? 'Enabled' : 'Disabled'}
                             </span>
                           </td>
                           <td className="py-3 px-3 text-center">
@@ -1173,7 +1854,7 @@ function MachineDetailsContent() {
                                   : 'bg-red-500/10 text-red-500'
                               }`}
                             >
-                              {spring.status}
+                              {spring.status === 'READY' ? 'Ready' : spring.status === 'EMPTY' ? 'Empty' : 'Fault'}
                             </span>
                           </td>
                           {canManageMachines && (
@@ -1183,7 +1864,7 @@ function MachineDetailsContent() {
                                 onClick={() => openSpringEditModal(spring)}
                                 className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-teal-500 hover:text-white text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer"
                               >
-                                Configure Slot
+                                Configure Spiral
                               </button>
                             </td>
                           )}
@@ -1196,21 +1877,21 @@ function MachineDetailsContent() {
             </div>
           )}
 
-          {/* TAB 4: HARDWARE ALARMS & FAULTS */}
+          {/* TAB 4: MACHINE ALARMS AND WARNINGS */}
           {activeTab === 'alarms' && (
             <div className="space-y-6">
-              {/* Active Hardware Alarms */}
+              {/* Active Machine Alarms and Warnings */}
               <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                     <ShieldAlert className="h-4 w-4 text-amber-500" />
-                    Active Hardware Alarms & Notifications
+                    Machine Alarms and Warnings
                   </h4>
                   <Link
                     href="/errors"
                     className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
                   >
-                    <span>View Full Alarms Log</span>
+                    <span>View Alarms - Warnings</span>
                     <ExternalLink className="h-3 w-3" />
                   </Link>
                 </div>
@@ -1218,7 +1899,7 @@ function MachineDetailsContent() {
                 {!machine.errors || machine.errors.length === 0 ? (
                   <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center gap-2 text-xs">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>No active hardware faults reported. Machine is operating normally.</span>
+                    <span>No active machine warnings reported. Machine is operating normally.</span>
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -1229,7 +1910,7 @@ function MachineDetailsContent() {
                       >
                         <div>
                           <span className="font-bold text-red-600 dark:text-red-400 block font-mono">
-                            {err.error_code || 'HARDWARE_FAULT'}
+                            {err.error_code || 'ALARM_FAULT'}
                           </span>
                           <span className="text-slate-500 text-[11px]">{err.error_info}</span>
                         </div>
@@ -1246,15 +1927,15 @@ function MachineDetailsContent() {
         </div>
       </div>
 
-      {/* Modal: Edit Spring Product & Stock Slot */}
+      {/* Modal: Edit Spiral Product & Stock Slot */}
       {editingSpring && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl p-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400">
-                <Package className="h-5 w-5" />
+                <SpiralIcon className="h-5 w-5" />
                 <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                  Configure Coil #{editingSpring.spring_number}
+                  Configure Spiral #{editingSpring.spring_number}
                 </h3>
               </div>
               <button
@@ -1325,7 +2006,7 @@ function MachineDetailsContent() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Max Rack Capacity
+                    Spiral Slot Capacity
                   </label>
                   <input
                     type="number"
@@ -1360,7 +2041,7 @@ function MachineDetailsContent() {
                     className="rounded text-teal-600 focus:ring-teal-500 h-4 w-4"
                   />
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    Enable this spring coil for customer vending (Flag 152)
+                    Enable this spiral for customer vending
                   </span>
                 </label>
               </div>
@@ -1378,7 +2059,7 @@ function MachineDetailsContent() {
                   disabled={updateSpringMutation.isPending}
                   className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl font-bold disabled:opacity-50 transition shadow cursor-pointer"
                 >
-                  {updateSpringMutation.isPending ? 'Syncing to Hardware...' : 'Save & Sync Coil'}
+                  {updateSpringMutation.isPending ? 'Saving...' : 'Save Spiral'}
                 </button>
               </div>
             </form>

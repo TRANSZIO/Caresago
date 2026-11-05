@@ -14,7 +14,6 @@ import {
   RefreshCw,
   Search,
   Sliders,
-  Send,
   Trash2,
   Edit,
   Layers,
@@ -26,6 +25,7 @@ import {
   Eye,
   AlertTriangle,
 } from 'lucide-react';
+import { SpiralIcon } from '../../components/common/SpiralIcon';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
@@ -85,47 +85,33 @@ export default function MachinesPage() {
     mutationFn: vendingService.deleteMachine,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['machines'] });
-      showNotice('Machine decommissioned successfully.');
+      showNotice('Machine deactivated successfully.');
     },
     onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Failed to delete machine.');
+      showNotice(err.response?.data?.message || 'Failed to deactivate machine.');
     },
   });
 
   const syncConfigMutation = useMutation({
     mutationFn: (id: number) => vendingService.syncMachineConfig(id),
     onSuccess: () => {
-      showNotice('Remote hardware configuration pushed to machine over MQTT (Topic 1024/1032).');
+      showNotice('Configuration update successfully.');
     },
-    onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Configuration sync failed.');
-    },
-  });
-
-  const testVendMutation = useMutation({
-    mutationFn: ({ id, spring }: { id: number; spring: number }) =>
-      vendingService.triggerTestVend(id, spring),
-    onSuccess: (res) => {
-      showNotice(`Test vend triggered successfully! Txn ID: ${res.transaction_id}`);
-    },
-    onError: (err: any) => {
-      showNotice(err.response?.data?.message || 'Failed to trigger test vend.');
+    onError: () => {
+      showNotice('Not reached machine.');
     },
   });
 
   const isMachineLive = (lastHeartbeat?: string | null, status?: string) => {
     if (status === 'INACTIVE' || status === 'DISABLED') return false;
     if (!lastHeartbeat) return false;
-    // Machine is ONLINE only if a heartbeat/telemetry ping arrived within the last 2 minutes (120 seconds)
+    // Machine is Online only if a heartbeat ping arrived within the last 2 minutes (120 seconds)
     return currentTime - new Date(lastHeartbeat).getTime() < 120000;
   };
 
   return (
     <AppLayout>
       <div className="w-full space-y-4 pb-4">
-        {/* Standardized Breadcrumbs */}
-        <PageBreadcrumbs items={[{ label: 'Machines' }]} />
-
         {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -133,11 +119,11 @@ export default function MachinesPage() {
               <Cpu className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight m-0">
+              <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight m-0">
                 Machines
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Monitor live vending hardware status, telemetry, remote configurations, and spring coils.
+                Machines Overall view
               </p>
             </div>
           </div>
@@ -149,7 +135,7 @@ export default function MachinesPage() {
                 className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white text-xs font-bold uppercase tracking-wider rounded-xl shadow-md transition-all cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                Add Machine
+                Create a New Machine
               </Link>
             )}
           </div>
@@ -191,10 +177,10 @@ export default function MachinesPage() {
                 className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500"
               >
                 <option value="">All Statuses</option>
-                <option value="ONLINE">ONLINE</option>
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="INACTIVE">INACTIVE</option>
-                <option value="MAINTENANCE">MAINTENANCE</option>
+                <option value="ONLINE">Online</option>
+                <option value="ACTIVE">Active</option>
+                <option value="INACTIVE">Offline</option>
+                <option value="MAINTENANCE">Maintenance</option>
               </select>
 
               {(search || statusFilter) && (
@@ -245,7 +231,7 @@ export default function MachinesPage() {
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
                     <th className="py-2.5 px-4 text-center w-14">S/NO</th>
                     <th className="py-2.5 px-4">MACHINE DETAILS</th>
-                    <th className="py-2.5 px-4">MODEL / TYPE</th>
+                    <th className="py-2.5 px-4">MODEL</th>
                     <th className="py-2.5 px-4">MODE</th>
                     <th className="py-2.5 px-4">LOCATION</th>
                     <th className="py-2.5 px-4">ASSIGNED TO</th>
@@ -297,8 +283,6 @@ export default function MachinesPage() {
                               <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 font-mono">
                                 <QrCode className="h-3 w-3 text-slate-400" />
                                 <span>{m.machine_id}</span>
-                                <span className="text-slate-300 dark:text-slate-600">•</span>
-                                <span className="text-slate-400">{m.vendor_id}</span>
                               </div>
                             </div>
                           </div>
@@ -310,18 +294,13 @@ export default function MachinesPage() {
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 w-fit">
                               {m.machine_type || 'VNDUPI'}
                             </span>
-                            <span className="text-[10px] text-slate-400 font-medium capitalize">
-                              {m.model_type || 'rental'}
-                            </span>
                           </div>
                         </td>
 
                         {/* Mode */}
                         <td className="py-3 px-4">
                           <span className="font-semibold text-slate-600 dark:text-slate-300 text-xs">
-                            {m.config?.product_mode || 'MULTI'} (
-                            {m.config?.product_mode === 'SINGLE' ? '151' : '150'})
-                          </span>
+                            {m.config?.product_mode || 'MULTI'}</span>
                         </td>
 
                         {/* Location */}
@@ -345,13 +324,13 @@ export default function MachinesPage() {
                         {/* Status Badge */}
                         <td className="py-3 px-4 text-center">
                           <span
-                            className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
+                            className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-black tracking-wider ${
                               isOnline
                                 ? 'text-emerald-500 bg-emerald-500/10 border border-emerald-500/20'
                                 : 'text-red-500 bg-red-500/10 border border-red-500/20'
                             }`}
                           >
-                            {isOnline ? 'ONLINE' : 'OFFLINE'}
+                            {isOnline ? 'Online' : 'Offline'}
                           </span>
                         </td>
 
@@ -365,41 +344,28 @@ export default function MachinesPage() {
                             <Link
                               href={`/machines/${m.id}`}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                              title="View Machine Workspace"
+                              title="View Machine Overview"
                             >
                               <Eye className="h-4 w-4" />
                             </Link>
 
-                            {/* CareSago 2.0 Hardware Config Tab */}
+                            {/* Machine Config Tab */}
                             <Link
                               href={`/machines/${m.id}?tab=config`}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                              title="CareSago 2.0 Hardware Configuration"
+                              title="Machine Config"
                             >
                               <Sliders className="h-4 w-4" />
                             </Link>
 
-                            {/* Coils & Inventory Tab */}
+                            {/* Spirals & Inventory Tab */}
                             <Link
                               href={`/machines/${m.id}?tab=springs`}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                              title="Spring Coils & Product Assignment"
+                              title="Spirals & Inventory"
                             >
-                              <Layers className="h-4 w-4" />
+                              <SpiralIcon className="h-4 w-4" />
                             </Link>
-
-                            {/* Trigger Remote Test Vend */}
-                            {canManageMachines && (
-                              <button
-                                type="button"
-                                onClick={() => testVendMutation.mutate({ id: m.id, spring: 1 })}
-                                disabled={testVendMutation.isPending}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition disabled:opacity-40 cursor-pointer"
-                                title="Trigger Test Vend (MQTT Tag 1500)"
-                              >
-                                <Send className="h-4 w-4" />
-                              </button>
-                            )}
 
                             {/* Edit Page */}
                             {canManageMachines && (
@@ -412,7 +378,7 @@ export default function MachinesPage() {
                               </Link>
                             )}
 
-                            {/* Decommission */}
+                            {/* Deactivate */}
                             {canManageMachines && (
                               <button
                                 type="button"
@@ -424,7 +390,7 @@ export default function MachinesPage() {
                                   });
                                 }}
                                 className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                                title="Decommission Machine"
+                                title="Deactivate Machine"
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
@@ -495,9 +461,9 @@ export default function MachinesPage() {
         {/* Delete Machine Confirmation Modal */}
         <ConfirmModal
           isOpen={deleteConfirmModal.isOpen}
-          title="Decommission Machine"
-          message={`Are you sure you want to decommission machine "${deleteConfirmModal.machineName}"? It will no longer process customer vending orders.`}
-          confirmText="Decommission"
+          title="Deactivate Machine"
+          message={`Are you sure you want to deactivate machine "${deleteConfirmModal.machineName}"? It will no longer process customer vending orders.`}
+          confirmText="Deactivate"
           cancelText="Cancel"
           variant="danger"
           icon={<Trash2 className="h-5 w-5" />}

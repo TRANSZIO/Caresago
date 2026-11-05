@@ -21,6 +21,11 @@ export class LogService {
     message: string;
     metadata?: Record<string, unknown>;
   }) {
+    // Explicitly reject MQTT logs - high volume telemetry is strictly terminal-only and must not be stored in database
+    if (params.module?.toUpperCase() === 'MQTT' || params.event_type?.toUpperCase().startsWith('MQTT')) {
+      return;
+    }
+
     try {
       await prisma.userLog.create({
         data: {
@@ -48,10 +53,15 @@ export class LogService {
     limit: number;
     skip: number;
   }) {
+    // Never return MQTT logs in audit trail
+    if (params.module?.toUpperCase() === 'MQTT') {
+      return { items: [], total: 0 };
+    }
+
     const where: {
       user_id?: number | { in: number[] };
       event_type?: string;
-      module?: string;
+      module?: string | { not: string };
     } = {};
 
     if (params.userId) {
@@ -60,7 +70,11 @@ export class LogService {
       where.user_id = { in: params.allowedUserIds };
     }
     if (params.eventType) where.event_type = params.eventType;
-    if (params.module) where.module = params.module;
+    if (params.module) {
+      where.module = params.module;
+    } else {
+      where.module = { not: 'MQTT' };
+    }
 
     const [items, total] = await Promise.all([
       prisma.userLog.findMany({

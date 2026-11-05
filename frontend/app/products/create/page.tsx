@@ -70,6 +70,7 @@ export default function CreateProductPage() {
   const [isManualCode, setIsManualCode] = useState(false);
   const [category, setCategory] = useState('Hygiene');
   const [customCategory, setCustomCategory] = useState('');
+  const [defaultPrice, setDefaultPrice] = useState<number | ''>(10);
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [formError, setFormError] = useState('');
@@ -239,7 +240,7 @@ export default function CreateProductPage() {
       category: finalCategory || undefined,
       image_url: imageUrl.trim() || undefined,
       description: description.trim() || undefined,
-      price: 0, // Machine-level pricing configured per spring coil
+      price: Number(defaultPrice) || 0,
     });
   };
 
@@ -276,7 +277,7 @@ export default function CreateProductPage() {
                 Add Product
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Register product information.
+                Register product information and default pricing.
               </p>
             </div>
           </div>
@@ -302,7 +303,7 @@ export default function CreateProductPage() {
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>Add Product</span>
+                  <span>Save Product</span>
                 </>
               )}
             </button>
@@ -444,6 +445,33 @@ export default function CreateProductPage() {
                   )}
                 </div>
 
+                {/* Default Price Field */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs text-slate-700 dark:text-slate-300 font-bold">
+                      Default Price (₹)
+                    </label>
+                    <span className="text-[11px] text-slate-400">Can be customized per machine</span>
+                  </div>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">
+                      ₹
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="e.g. 10"
+                      value={defaultPrice}
+                      onChange={(e) => setDefaultPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="w-full pl-8 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:border-teal-500 transition"
+                    />
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
+                    Here the default price can be set and each machine they adjust as per machines and users.
+                  </span>
+                </div>
+
                 {/* Packaging & Description */}
                 <div>
                   <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
@@ -451,7 +479,7 @@ export default function CreateProductPage() {
                   </label>
                   <textarea
                     rows={3}
-                    placeholder="Physical dimensions, package weight, barcode info, or dispenser spring sizing notes..."
+                    placeholder="Physical dimensions, package weight, barcode info, or dispenser spiral sizing notes..."
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 transition text-xs"
@@ -466,12 +494,11 @@ export default function CreateProductPage() {
                 </div>
                 <div className="space-y-1">
                   <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-                    Dynamic Location-Based Coil Pricing
+                    Machine & User Pricing Customization
                   </h4>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                    CareSago merchandise items are centrally created in this catalog without hardcoded prices.
-                    When configuring individual vending machines, operators and OEM dealers assign this product
-                    to specific physical spring coils and set the exact price (₹) appropriate for that machine&apos;s location.
+                    VendSago merchandise items are centrally created in this catalog with a default price.
+                    Here the default price can be set and each machine they adjust as per machines and users.
                   </p>
                 </div>
               </div>
@@ -657,8 +684,8 @@ export default function CreateProductPage() {
                   </div>
 
                   <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 w-full flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Coil Pricing</span>
-                    <span className="font-bold text-teal-600 dark:text-teal-400">Set per machine</span>
+                    <span className="text-slate-400">Default Price</span>
+                    <span className="font-bold text-teal-600 dark:text-teal-400">₹{defaultPrice !== '' ? defaultPrice : 0}</span>
                   </div>
                 </div>
               </div>
@@ -679,7 +706,7 @@ export default function CreateProductPage() {
               className="px-7 py-2.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white rounded-xl font-bold text-xs transition shadow-md cursor-pointer disabled:opacity-50 flex items-center gap-2"
             >
               <Package className="h-4 w-4" />
-              <span>{createMutation.isPending ? 'Saving Product...' : 'Add Product to Catalog'}</span>
+              <span>{createMutation.isPending ? 'Saving Product...' : 'Save Product'}</span>
             </button>
           </div>
         </form>

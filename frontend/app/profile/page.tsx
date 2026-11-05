@@ -655,11 +655,14 @@ function ProfileContent() {
                     {r}
                   </span>
                 ))}
-                {liveEmployeeId && (
-                  <span className="text-[11px] text-slate-400 font-mono font-semibold">
+                {liveEmployeeId ? (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 font-mono font-semibold bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700"
+                    title="Employee / Operator ID: Used for on-site shift reconciliation, machine restock logs, and contractor payroll auditing."
+                  >
                     EMP ID: {liveEmployeeId}
                   </span>
-                )}
+                ) : null}
               </div>
             </div>
           </div>
@@ -840,16 +843,21 @@ function ProfileContent() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="employee_id" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Employee ID
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="employee_id" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Employee ID (EMP ID)
+                    </label>
+                    <span className="text-[10px] text-teal-600 dark:text-teal-400 font-bold">Why EMP ID?</span>
+                  </div>
                   <input
                     id="employee_id"
                     value={liveEmployeeId || '—'}
                     disabled
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300 cursor-not-allowed"
                   />
-                  <p className="text-[10px] text-slate-400">Unique organization employee identifier.</p>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                    Links web portal actions to physical route refillers and technicians for shift reconciliation, restock logs, and contractor payroll.
+                  </p>
                 </div>
               </div>
 
@@ -1510,6 +1518,33 @@ function ProfileContent() {
                 <Plus className="h-4 w-4" />
                 <span>{configs && configs.length > 0 ? 'Add Gateway' : 'Configure Gateway'}</span>
               </button>
+            </div>
+          </div>
+
+          {/* Payment Gateway Concept Explanation Card */}
+          <div className="rounded-2xl border border-teal-200/80 bg-gradient-to-r from-teal-500/10 via-white to-indigo-500/10 p-4 text-xs dark:border-teal-900/50 dark:from-teal-950/20 dark:via-slate-900 dark:to-indigo-950/20 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5">
+                <CreditCard className="h-5 w-5" />
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <h4 className="font-bold text-slate-900 dark:text-white text-sm m-0">
+                  Payment Gateway Architecture: Dynamic UPI vs Static QR
+                </h4>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed m-0 text-[11px]">
+                  When a consumer requests a product at the vending machine, VendSago interfaces with your configured payment gateway (PhonePe, Razorpay, or Cashfree) to dynamically generate an encrypted UPI QR code tailored to that exact transaction amount and order ID.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 text-[11px]">
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60">
+                    <span className="font-bold text-teal-600 dark:text-teal-400 block mb-0.5">Dynamic UPI Mode (156 / 157):</span>
+                    Real-time payment verification. Product dispense only triggers after gateway webhooks confirm bank settlement, eliminating failed-vend disputes.
+                  </div>
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60">
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400 block mb-0.5">Static UPI QR (155):</span>
+                    Displays a fixed merchant VPA on the machine face. Bypasses gateway per-transaction commissions for merchant-owned installations.
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 

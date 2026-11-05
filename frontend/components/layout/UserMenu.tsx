@@ -11,7 +11,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../providers/AuthProvider';
 import { LogOut, ShieldCheck, Settings, AlertTriangle } from 'lucide-react';
@@ -72,11 +71,11 @@ export function UserMenu() {
           onClick={() => setIsOpen((prev) => !prev)}
           className="flex items-center gap-2 px-2 h-9 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus:outline-none cursor-pointer"
         >
-          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold text-xs">
+          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold text-sm">
             {initial}
           </div>
           <div className="hidden md:flex flex-col text-left leading-tight">
-            <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[140px]">
+            <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[140px]">
               {displayName}
             </span>
             <span className="text-[10px] text-slate-500 dark:text-slate-400">{displayRole}</span>

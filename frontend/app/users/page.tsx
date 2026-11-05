@@ -450,7 +450,7 @@ export default function UsersPage() {
       <PageHeader
         className='border-none mb-0'
         title="Users"
-        description="Manage CareSago staff, franchise partners, operators, and technician accounts."
+        description="Manage VendSago staff, franchise partners, operators, and technician accounts."
         actions={
           <div className="flex items-center gap-2">
             <button

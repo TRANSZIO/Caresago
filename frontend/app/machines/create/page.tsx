@@ -10,6 +10,7 @@ import { vendingService } from '../../../services/vending.service';
 import { userService } from '../../../services/user.service';
 import { useAuth } from '../../../providers/AuthProvider';
 import { convertFileToWebPBase64 } from '../../../lib/image-compress';
+import { SpiralIcon } from '../../../components/common/SpiralIcon';
 import {
   Cpu,
   ArrowLeft,
@@ -18,9 +19,7 @@ import {
   QrCode,
   MapPin,
   Sliders,
-  Layers,
   User as UserIcon,
-  Sparkles,
   Upload,
   Image as ImageIcon,
   X,
@@ -75,10 +74,8 @@ export default function CreateMachinePage() {
     setIsConvertingImage(true);
     setFormError('');
     try {
-      // 1. Client-side WebP compression (strictly < 500 KB input, downscaled to optimal 400x400 px)
       const { base64, originalSize, webpSize } = await convertFileToWebPBase64(file, 400, 400, 0.85);
 
-      // 2. Upload WebP to backend
       const uploadResult = await vendingService.uploadMachineImage({
         image: base64,
         filename: file.name.replace(/\.[^/.]+$/, '') + '.webp',
@@ -108,7 +105,7 @@ export default function CreateMachinePage() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Fetch Subordinate Users / Managers for Machine Assignment
+  // Fetch Users for Assignment
   const { data: usersData } = useQuery({
     queryKey: ['users-assign-list'],
     queryFn: () => userService.listUsers({ limit: 100 }),
@@ -122,14 +119,14 @@ export default function CreateMachinePage() {
       router.push(`/machines/${newMachine.id}?notice=created`);
     },
     onError: (err: any) => {
-      setFormError(err.response?.data?.message || 'Failed to create machine.');
+      setFormError(err.response?.data?.message || 'Failed to onboard machine.');
     },
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!machineId.trim() || !machineName.trim()) {
-      setFormError('Hardware Machine ID and Machine Name are required.');
+      setFormError('Unique Machine ID and User friendly machine name are required.');
       return;
     }
     createMutation.mutate({
@@ -155,7 +152,7 @@ export default function CreateMachinePage() {
         <PageBreadcrumbs
           items={[
             { label: 'Machines', href: '/machines' },
-            { label: 'Register Machine' },
+            { label: 'Create a New Machine' },
           ]}
         />
 
@@ -172,10 +169,10 @@ export default function CreateMachinePage() {
             <div>
               <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2 m-0">
                 <Cpu className="h-6 w-6 text-teal-600 dark:text-teal-400" />
-                Register Machine
+                Create a New Machine
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Onboard physical hardware controllers, configure initial spring coils, and deploy units.
+                Machines Overall view
               </p>
             </div>
           </div>
@@ -196,12 +193,12 @@ export default function CreateMachinePage() {
               {createMutation.isPending ? (
                 <>
                   <RefreshCw className="h-4 w-4 animate-spin" />
-                  <span>Registering...</span>
+                  <span>Onboarding...</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>Register Machine</span>
+                  <span>Onboard Machine</span>
                 </>
               )}
             </button>
@@ -219,35 +216,32 @@ export default function CreateMachinePage() {
         <form onSubmit={handleSubmit} className="w-full">
           {/* Responsive Full-Width 2-Column Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Column (Primary Details): 8 columns on large screens */}
+            {/* Left Column (Primary Details): 7 or 8 columns on large screens */}
             <div className="lg:col-span-7 xl:col-span-8 space-y-6">
-              {/* Card 1: Machine Hardware Identity */}
+              {/* Card 1: Machine Credential */}
               <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-5">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <QrCode className="h-4 w-4 text-teal-500" />
-                    Hardware Identity & Naming
+                    Machine Credential
                   </h3>
-                  <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400 border border-teal-200 dark:border-teal-800">
-                    MQTT Controller
-                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                      Hardware Machine ID *
+                      Unique Machine ID *
                     </label>
                     <input
                       type="text"
                       required
-                      placeholder="e.g. ESP32_VND_001"
+                      placeholder="e.g. TESTINGTZ009"
                       value={machineId}
                       onChange={(e) => setMachineId(e.target.value.toUpperCase())}
                       className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono font-bold focus:outline-none focus:border-teal-500 uppercase transition text-xs"
                     />
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Unique hardware topic identifier etched on MCU or chassis.
+                      Unique Machine ID etched on unit.
                     </span>
                   </div>
 
@@ -263,59 +257,59 @@ export default function CreateMachinePage() {
                       className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono focus:outline-none focus:border-teal-500 transition text-xs font-semibold"
                     />
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Default vendor namespace tag (e.g. TRANSZIO2025).
+                      Unique Machine ID / Vendor ID namespace (e.g. TRANSZIO2025).
                     </span>
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                    Machine Friendly Name *
+                    User friendly machine name *
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. CareSago Unit #009 - Floor 1 Lobby"
+                    placeholder="e.g. VendSago Unit #009 - Floor 1 Lobby"
                     value={machineName}
                     onChange={(e) => setMachineName(e.target.value)}
                     className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 transition font-bold text-sm"
                   />
                   <span className="text-[11px] text-slate-400 mt-1 block">
-                    User-friendly label shown across dashboards and alerts.
+                    User friendly machine name shown across dashboards and alerts.
                   </span>
                 </div>
               </div>
 
-              {/* Card 2: Vending Architecture & Physical Coils */}
+              {/* Card 2: Select Machine Type */}
               <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-5">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <Sliders className="h-4 w-4 text-teal-500" />
-                    Vending Architecture & Physical Coils
+                    Select Machine type
                   </h3>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                      Vending Product Mode
+                      Select product Type
                     </label>
                     <select
                       value={productMode}
                       onChange={(e) => setProductMode(e.target.value as any)}
                       className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold text-xs"
                     >
-                      <option value="MULTI">150 - MULTI PRODUCT VEND</option>
-                      <option value="SINGLE">151 - SINGLE PRODUCT VEND</option>
+                      <option value="MULTI">Multi Product Vend</option>
+                      <option value="SINGLE">Single Product Vend</option>
                     </select>
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Code 150 for multi-item snack/retail or 151 for single discrete item.
+                      Multi-item retail or single discrete item.
                     </span>
                   </div>
 
                   <div>
                     <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                      Initial Physical Coils Count
+                      Spiral In Machine
                     </label>
                     <input
                       type="number"
@@ -326,13 +320,13 @@ export default function CreateMachinePage() {
                       className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold font-mono text-xs"
                     />
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Number of physical spiral spring slots (1 to 60).
+                      Number of spiral slots (1 to 60).
                     </span>
                   </div>
 
                   <div>
                     <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                      Deployment Model
+                      Machine Revenue Model
                     </label>
                     <select
                       value={modelType}
@@ -344,25 +338,25 @@ export default function CreateMachinePage() {
                       <option value="owned">Owned</option>
                     </select>
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Machine ownership and servicing contract.
+                      Machine ownership and servicing model.
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Card 3: Delegation & Deployment Location */}
+              {/* Card 3: Machine Site info */}
               <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-5">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <UserIcon className="h-4 w-4 text-teal-500" />
-                    Machine Delegation & Location
+                    Machine Site info
                   </h3>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                      Assign to Manager / User
+                      Assign To
                     </label>
                     <select
                       value={assignedUserId}
@@ -377,13 +371,13 @@ export default function CreateMachinePage() {
                       ))}
                     </select>
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Designate which manager or end user has primary operational access.
+                      Select operator or user assigned to this machine.
                     </span>
                   </div>
 
                   <div>
                     <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                      Physical Deployment Location
+                      Location info
                     </label>
                     <div className="relative">
                       <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -396,18 +390,18 @@ export default function CreateMachinePage() {
                       />
                     </div>
                     <span className="text-[11px] text-slate-400 mt-1 block">
-                      Installation venue, room, or branch address.
+                      Installation venue or room address.
                     </span>
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                    Hardware Notes & Description (Optional)
+                    Machine Description
                   </label>
                   <textarea
                     rows={3}
-                    placeholder="Hardware serial numbers, installation instructions, technician contacts..."
+                    placeholder="Machine notes, technician contacts, site instructions..."
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 transition text-xs"
@@ -416,14 +410,14 @@ export default function CreateMachinePage() {
               </div>
             </div>
 
-            {/* Right Column (Visual Media & Live Kiosk Preview): 5 or 4 columns */}
+            {/* Right Column (Visual Media & Live Machine Card Preview): 5 or 4 columns */}
             <div className="lg:col-span-5 xl:col-span-4 space-y-6">
-              {/* Card 1: Machine Photo & Kiosk Graphic (WebP) */}
+              {/* Card 1: Machine Photo */}
               <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <ImageIcon className="h-4 w-4 text-teal-500" />
-                    Machine Photo & Kiosk Graphic
+                    Machine Photo
                   </h3>
                   <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-bold">
                     <button
@@ -476,15 +470,12 @@ export default function CreateMachinePage() {
                         <div>
                           <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
                             {isConvertingImage
-                              ? 'Converting client-side to WebP...'
+                              ? 'Optimizing image...'
                               : 'Select or drop machine photo'}
                           </p>
                           <p className="text-[10px] text-slate-400 mt-1">
-                            Max 500 KB • Recommended: 300 × 300 px (1:1 square)
+                            Recommended: Square (1:1) • Auto-optimized
                           </p>
-                          <span className="inline-block mt-2 px-2 py-0.5 rounded text-[9px] font-bold bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400 border border-teal-200 dark:border-teal-800">
-                            Auto-converted to lightweight WebP (~10-25 KB)
-                          </span>
                         </div>
                       </div>
                     ) : (
@@ -498,24 +489,11 @@ export default function CreateMachinePage() {
                             />
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-bold text-slate-800 dark:text-slate-200 text-xs truncate">
-                                {uploadSuccessInfo?.filename || 'Optimized Machine Photo'}
-                              </span>
-                              <span className="px-1.5 py-0.2 rounded font-mono font-bold text-[9px] bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                                WEBP
-                              </span>
-                            </div>
-                            {uploadSuccessInfo && (
-                              <span className="text-[10px] text-slate-400 block mt-0.5">
-                                Size: {uploadSuccessInfo.sizeKb} KB
-                                {uploadSuccessInfo.savedPercent
-                                  ? ` (${uploadSuccessInfo.savedPercent}% compressed)`
-                                  : ''}
-                              </span>
-                            )}
-                            <span className="text-[10px] text-teal-600 dark:text-teal-400 truncate block max-w-xs mt-0.5">
-                              {imageUrl}
+                            <span className="font-bold text-slate-800 dark:text-slate-200 text-xs truncate block">
+                              {uploadSuccessInfo?.filename || 'Machine Photo'}
+                            </span>
+                            <span className="text-[10px] text-teal-600 dark:text-teal-400 truncate block mt-0.5">
+                              Photo ready
                             </span>
                           </div>
                         </div>
@@ -549,7 +527,7 @@ export default function CreateMachinePage() {
                       <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <input
                         type="url"
-                        placeholder="https://example.com/images/machine-unit.webp"
+                        placeholder="https://example.com/images/machine.webp"
                         value={imageUrl}
                         onChange={(e) => setImageUrl(e.target.value)}
                         className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 text-xs transition"
@@ -559,14 +537,14 @@ export default function CreateMachinePage() {
                 )}
               </div>
 
-              {/* Card 2: Live Machine Kiosk Card Preview */}
+              {/* Card 2: Machine Card Preview */}
               <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <Eye className="h-4 w-4 text-teal-500" />
-                    Machine Card Preview
+                    Machine Card preview
                   </h3>
-                  <span className="text-[10px] text-slate-400 font-mono">Dashboard View</span>
+                  <span className="text-[10px] text-slate-400">Card View</span>
                 </div>
 
                 <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 shadow-inner flex flex-col items-center text-center">
@@ -584,12 +562,12 @@ export default function CreateMachinePage() {
                   </div>
 
                   <span className="font-bold text-sm text-slate-900 dark:text-white truncate max-w-full">
-                    {machineName || 'Machine Friendly Name'}
+                    {machineName || 'User friendly machine name'}
                   </span>
 
                   <div className="flex items-center gap-1.5 mt-1.5 flex-wrap justify-center">
                     <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
-                      {machineId || 'ESP32_VND_XXX'}
+                      {machineId || 'TESTINGTZXXX'}
                     </span>
                     <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-medium capitalize">
                       {modelType}
@@ -597,7 +575,10 @@ export default function CreateMachinePage() {
                   </div>
 
                   <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 w-full flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Coils</span>
+                    <span className="text-slate-400 flex items-center gap-1">
+                      <SpiralIcon className="h-3 w-3 text-teal-500" />
+                      Spiral In Machine
+                    </span>
                     <span className="font-bold text-slate-700 dark:text-slate-200 font-mono">
                       {springCount} Slots ({productMode})
                     </span>
@@ -616,7 +597,7 @@ export default function CreateMachinePage() {
             </div>
           </div>
 
-          {/* Form Bottom Actions */}
+          {/* Form Bottom Actions: Cancel or Onboard Machine */}
           <div className="flex items-center justify-end gap-3 pt-6 mt-6 border-t border-slate-200 dark:border-slate-800">
             <Link
               href="/machines"
@@ -632,12 +613,12 @@ export default function CreateMachinePage() {
               {createMutation.isPending ? (
                 <>
                   <RefreshCw className="h-4 w-4 animate-spin" />
-                  <span>Registering Machine...</span>
+                  <span>Onboarding Machine...</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>Register Machine</span>
+                  <span>Onboard Machine</span>
                 </>
               )}
             </button>

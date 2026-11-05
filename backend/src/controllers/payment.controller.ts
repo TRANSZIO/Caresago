@@ -13,6 +13,18 @@ export class PaymentController {
       const currentUserId = req.user!.id;
       const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(currentUserId);
 
+      let machineUserIds: number[] = [];
+      if (req.query.machine_id) {
+        const m = await prisma.machine.findUnique({
+          where: { id: parseInt(req.query.machine_id as string, 10) },
+          select: { assigned_user_id: true, created_by: true },
+        });
+        if (m) {
+          if (m.assigned_user_id) machineUserIds.push(m.assigned_user_id);
+          if (m.created_by) machineUserIds.push(m.created_by);
+        }
+      }
+
       // Super Admin has all access across all users!
       // If ?user_id is passed, filter to that user; otherwise super admin sees all records.
       if (isSuperAdmin) {
@@ -24,8 +36,10 @@ export class PaymentController {
         return ApiResponse.success(res, items);
       }
 
-      // Regular user only sees their own payment details
-      const items = await paymentService.listPaymentConfigs([currentUserId]);
+      // Hierarchy users (OEM, Manager, Admin, Assigned User): can see their own, subordinates', and machine-linked payment configs
+      const subordinateIds = await authorizationService.getSubordinateUserIds(currentUserId);
+      const allowedIds = Array.from(new Set([currentUserId, ...subordinateIds, ...machineUserIds]));
+      const items = await paymentService.listPaymentConfigs(allowedIds);
       return ApiResponse.success(res, items);
     } catch (err) {
       next(err);

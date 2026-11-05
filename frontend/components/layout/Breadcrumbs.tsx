@@ -11,7 +11,7 @@ export function Breadcrumbs() {
 
   if (segments.length === 0 || (segments.length === 1 && segments[0] === 'dashboard')) {
     return (
-      <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+      <div className="flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
         <Home className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
         <span className="font-semibold text-slate-800 dark:text-slate-200">Dashboard</span>
       </div>
@@ -19,7 +19,7 @@ export function Breadcrumbs() {
   }
 
   return (
-    <nav className="flex items-center space-x-1 text-xs text-slate-500 dark:text-slate-400">
+    <nav className="flex items-center space-x-1 text-sm text-slate-500 dark:text-slate-400">
       <Link href="/dashboard" className="hover:text-teal-600 dark:hover:text-teal-400 flex items-center gap-1 transition-colors">
         <Home className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
       </Link>

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, Suspense, useId, useRef, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
+import Image from 'next/image';
 import { useAuth } from '../../providers/AuthProvider';
 import { ThemeToggle } from '../../components/layout/ThemeToggle';
 import { authService } from '../../services/auth.service';
@@ -18,7 +19,6 @@ import {
   CheckCircle,
   Eye,
   EyeOff,
-  ShieldPlus,
 } from 'lucide-react';
 
 const REMEMBERED_EMAIL_KEY = 'caresago_remembered_email';
@@ -489,15 +489,44 @@ function LoginForm() {
 
       {/* Main Login Card */}
       <div className="relative z-10 w-full max-w-[440px] overflow-hidden rounded-3xl border border-slate-200/80 bg-white/90 p-8 shadow-2xl backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-900/85">
-        {/* Brand Header */}
-        <div className="text-center">
-          <div className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-emerald-600 via-emerald-500 to-teal-400 text-white shadow-lg shadow-emerald-500/25 ring-4 ring-emerald-50 dark:ring-emerald-950/40 mb-4">
-            <ShieldPlus className="h-8 w-8 shrink-0 text-white" />
+        {/* Brand Header with VendSago Logo */}
+        <div className="text-center flex flex-col items-center">
+          <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-white dark:bg-slate-800 p-2.5 shadow-xl shadow-teal-500/10 ring-4 ring-emerald-50 dark:ring-emerald-950/40 mb-3 border border-slate-200/80 dark:border-slate-700/80 transition-transform duration-200 hover:scale-105">
+            <Image
+              src="/logo/vendsago-icon.png"
+              alt="VendSago Logo"
+              width={52}
+              height={52}
+              unoptimized
+              priority
+              className="h-full w-full object-contain"
+            />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            CareSago Vending
-          </h1>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-medium">
+
+          <div className="relative mb-2 flex items-center justify-center">
+            {/* Light mode brand name */}
+            <Image
+              src="/logo/vendsago-name.png"
+              alt="VendSago"
+              width={200}
+              height={48}
+              unoptimized
+              priority
+              className="h-10 w-auto object-contain dark:hidden"
+            />
+            {/* Dark mode brand name */}
+            <Image
+              src="/logo/vendsago-white-name.png"
+              alt="VendSago"
+              width={200}
+              height={48}
+              unoptimized
+              priority
+              className="h-10 w-auto object-contain hidden dark:block"
+            />
+          </div>
+
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
             Sign in with your registered account email
           </p>
         </div>

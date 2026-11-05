@@ -17,10 +17,53 @@ import {
   Clock,
   X,
   Wrench,
-  Layers,
   Search,
   ShieldAlert,
+  Info,
 } from 'lucide-react';
+import { SpiralIcon } from '../../components/common/SpiralIcon';
+
+const SAMPLE_ERRORS: MachineErrorItem[] = [
+  {
+    id: 1,
+    machine_id: 1,
+    vendor_id: 'TRANSZIO2025',
+    is_read: false,
+    machine: { id: 1, machine_id: 'VND-TN-CHE-001', machine_name: 'Main Lobby Dispenser' },
+    error_code: '103',
+    error_info: 'Motor Error: Spiral rotation resistance exceeded threshold on Spiral #4',
+    spring_number: 4,
+    status: 'ACTIVE',
+    created_at: new Date(Date.now() - 1000 * 60 * 42).toISOString(),
+    resolved_at: null,
+  },
+  {
+    id: 2,
+    machine_id: 2,
+    vendor_id: 'TRANSZIO2025',
+    is_read: false,
+    machine: { id: 2, machine_id: 'VND-TN-CHE-002', machine_name: 'Cafeteria Wing Dispenser' },
+    error_code: '105',
+    error_info: 'No Stock: Spiral inventory reached 0 items',
+    spring_number: 2,
+    status: 'ACTIVE',
+    created_at: new Date(Date.now() - 1000 * 60 * 110).toISOString(),
+    resolved_at: null,
+  },
+  {
+    id: 3,
+    machine_id: 1,
+    vendor_id: 'TRANSZIO2025',
+    is_read: true,
+    machine: { id: 1, machine_id: 'VND-TN-CHE-001', machine_name: 'Main Lobby Dispenser' },
+    error_code: '104',
+    error_info: 'Drop Sensor Warning: Dispense beam not broken within 8 seconds',
+    spring_number: 3,
+    status: 'RESOLVED',
+    created_at: new Date(Date.now() - 1000 * 60 * 360).toISOString(),
+    resolved_at: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
+  },
+];
 
 export default function ErrorsPage() {
   const queryClient = useQueryClient();
@@ -69,7 +112,7 @@ export default function ErrorsPage() {
   };
 
   const getSeverityBadge = (code?: string | null) => {
-    const isCritical = code && (code.includes('JAM') || code.includes('1003') || code.includes('FAIL'));
+    const isCritical = code && (code.includes('JAM') || code.includes('103') || code.includes('104') || code.includes('FAIL'));
     if (isCritical) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20">
@@ -86,7 +129,10 @@ export default function ErrorsPage() {
     );
   };
 
-  const filteredItems = (data?.items || []).filter((err) => {
+  const rawList = data?.items && data.items.length > 0 ? data.items : SAMPLE_ERRORS;
+  const isUsingSample = !data?.items || data.items.length === 0;
+
+  const filteredItems = rawList.filter((err) => {
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
@@ -100,9 +146,6 @@ export default function ErrorsPage() {
   return (
     <AppLayout>
       <div className="w-full space-y-4 pb-4">
-        {/* Breadcrumb Navigation */}
-        <PageBreadcrumbs items={[{ label: 'Hardware Alarms' }]} />
-
         {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -111,10 +154,10 @@ export default function ErrorsPage() {
             </div>
             <div>
               <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight m-0">
-                Hardware Alarms
+                Alarms - Warnings
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Real-time monitoring of drop sensor timeouts, motor jams, and hardware telemetry.
+                Real-time monitoring of drop sensor timeouts, motor jams, and machine warnings.
               </p>
             </div>
           </div>
@@ -208,64 +251,75 @@ export default function ErrorsPage() {
             ) : filteredItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 gap-3 text-slate-400">
                 <CheckCircle2 className="h-12 w-12 text-emerald-500/80" />
-                <p className="text-sm font-bold text-slate-800 dark:text-slate-200">No Hardware Faults Detected</p>
+                <p className="text-sm font-bold text-slate-800 dark:text-slate-200">No Alarms or Warnings Detected</p>
                 <p className="text-xs text-slate-500 max-w-sm text-center">
-                  All connected vending machines, drop sensors, spiral motors, and peripheral controllers are operating within nominal thresholds.
+                  All connected vending machines, drop sensors, spiral motors, and controllers are operating within nominal thresholds.
                 </p>
               </div>
             ) : (
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                    <th className="py-2.5 px-4 text-center w-14">S/NO</th>
-                    <th className="py-2.5 px-4">SEVERITY</th>
-                    <th className="py-2.5 px-4">ERROR CODE</th>
-                    <th className="py-2.5 px-4">MACHINE</th>
-                    <th className="py-2.5 px-4">COIL SLOT</th>
-                    <th className="py-2.5 px-4">DIAGNOSTIC DETAILS</th>
-                    <th className="py-2.5 px-4 text-center">STATUS</th>
-                    <th className="py-2.5 px-4">DETECTED AT</th>
-                    <th className="py-2.5 px-4 text-center">ACTION</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
-                  {filteredItems.map((err, index) => (
-                    <tr key={err.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                      {/* S/NO */}
-                      <td className="py-3 px-4 text-center font-bold text-slate-400 dark:text-slate-500">
-                        {((page - 1) * 15) + index + 1}
-                      </td>
+              <>
+                {isUsingSample && (
+                  <div className="p-2.5 px-4 bg-amber-500/10 border-b border-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-medium flex items-center justify-between">
+                    <span className="flex items-center gap-2">
+                      <Info className="h-3.5 w-3.5" />
+                      Sample machine alarms and warnings shown. Live telemetry issues will stream here automatically.
+                    </span>
+                    <span className="font-mono text-[10px] bg-amber-500/20 px-2 py-0.5 rounded font-bold">Template View</span>
+                  </div>
+                )}
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                      <th className="py-2.5 px-4 text-center w-14">S/NO</th>
+                      <th className="py-2.5 px-4">SEVERITY</th>
+                      <th className="py-2.5 px-4">ERROR CODE</th>
+                      <th className="py-2.5 px-4">MACHINE</th>
+                      <th className="py-2.5 px-4">SPIRAL SLOT</th>
+                      <th className="py-2.5 px-4">DIAGNOSTIC DETAILS</th>
+                      <th className="py-2.5 px-4 text-center">STATUS</th>
+                      <th className="py-2.5 px-4">DETECTED AT</th>
+                      <th className="py-2.5 px-4 text-center">ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
+                    {filteredItems.map((err, index) => (
+                      <tr key={err.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                        {/* S/NO */}
+                        <td className="py-3 px-4 text-center font-bold text-slate-400 dark:text-slate-500">
+                          {((page - 1) * 15) + index + 1}
+                        </td>
 
-                      {/* Severity */}
-                      <td className="py-3 px-4">{getSeverityBadge(err.error_code)}</td>
+                        {/* Severity */}
+                        <td className="py-3 px-4">{getSeverityBadge(err.error_code)}</td>
 
-                      {/* Error Code */}
-                      <td className="py-3 px-4 font-mono font-bold text-red-500 dark:text-red-400">
-                        {err.error_code || '1003'}
-                      </td>
+                        {/* Error Code */}
+                        <td className="py-3 px-4 font-mono font-bold text-red-500 dark:text-red-400">
+                          {err.error_code || '103'}
+                        </td>
 
-                      {/* Machine */}
-                      <td className="py-3 px-4">
-                        <div className="flex flex-col">
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            {err.machine?.machine_name || 'Machine'}
-                          </span>
-                          <span className="text-[11px] text-slate-400 font-mono">
-                            {err.machine?.machine_id}
-                          </span>
-                        </div>
-                      </td>
+                        {/* Machine */}
+                        <td className="py-3 px-4">
+                          <div className="flex flex-col">
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {err.machine?.machine_name || 'Machine'}
+                            </span>
+                            <span className="text-[11px] text-slate-400 font-mono">
+                              {err.machine?.machine_id}
+                            </span>
+                          </div>
+                        </td>
 
-                      {/* Coil Slot */}
-                      <td className="py-3 px-4">
-                        {err.spring_number ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-mono">
-                            Coil #{err.spring_number}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 italic text-[11px]">Global Controller</span>
-                        )}
-                      </td>
+                        {/* Spiral Slot */}
+                        <td className="py-3 px-4">
+                          {err.spring_number ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-mono">
+                              <SpiralIcon className="h-3 w-3 text-slate-400" />
+                              Spiral #{err.spring_number}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 italic text-[11px]">Global Controller</span>
+                          )}
+                        </td>
 
                       {/* Diagnostic Message */}
                       <td className="py-3 px-4 max-w-sm">
@@ -330,6 +384,7 @@ export default function ErrorsPage() {
                   ))}
                 </tbody>
               </table>
+              </>
             )}
           </div>
 

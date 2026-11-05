@@ -1,6 +1,7 @@
 import { prisma } from '../config/database';
 import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
+import { refundService } from './refund.service';
 import { publishDispenseCommand } from '../mqtt/mqttHandlers';
 import { authorizationService } from './authorization.service';
 
@@ -143,29 +144,15 @@ export class TransactionService {
     const txn = await prisma.machineTransaction.findUnique({ where: { id } });
     if (!txn) throw new Error('Transaction not found');
 
-    if (txn.status === 'REFUNDED') {
+    if (txn.status === 'REFUNDED' && Number(txn.refund_amount) > 0) {
       throw new Error('Transaction is already refunded');
     }
 
-    const updated = await prisma.machineTransaction.update({
-      where: { id },
-      data: {
-        status: 'REFUNDED',
-        refund_amount: txn.amount,
-        error_reason: reason,
-      },
-    });
+    // Trigger PhonePe / CPIP gateway refund using resolved merchant credentials
+    await refundService.triggerPhonePeRefund(txn.transaction_id, Number(txn.amount), reason);
 
-    eventPublisher.publish({
-      event: REALTIME_EVENTS.TRANSACTION_UPDATED,
-      entity: 'TRANSACTION',
-      entity_id: id,
-      version: 1,
-      timestamp: new Date().toISOString(),
-      data: updated,
-    });
-
-    return updated;
+    const updated = await prisma.machineTransaction.findUnique({ where: { id } });
+    return updated || txn;
   }
 }
 

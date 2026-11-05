@@ -6,8 +6,10 @@
 node_modules/
 */node_modules/
 
-# Exclude Documentation (as requested)
-docs/
+# Exclude Documentation (Root only, preserve backend/src/docs)
+/docs/
+!backend/src/docs/
+!backend/src/docs/**
 
 # Environment Variables & Secrets
 .env
@@ -22,8 +24,8 @@ frontend/.env.local
 # Next.js Build & Cache (Frontend)
 .next/
 */.next/
+frontend/out/
 out/
-*/out/
 
 # TypeScript Build & Output (Backend)
 dist/
@@ -38,8 +40,10 @@ backend/uploads/*
 uploads/*
 !uploads/**/.gitkeep
 
-# Logs & Debug
-logs/
+# Logs & Debug (anchored to prevent ignoring app routes)
+/logs/
+backend/logs/
+frontend/logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -56,6 +60,6 @@ desktop.ini
 *.swo
 
 # Temporary & Cache Files
-scratch/
-tmp/
-temp/
+/scratch/
+/tmp/
+/temp/

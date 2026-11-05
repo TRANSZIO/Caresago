@@ -14,8 +14,11 @@ const ubuntu = Ubuntu({
 });
 
 export const metadata: Metadata = {
-  title: 'CareSago | Vending & Franchise Operations Platform',
-  description: 'Enterprise Vending Machine Management, RBAC, Scopes, and Realtime Multi-Browser Session Security',
+  title: 'VendSago | Smart Vending Operations Platform',
+  description: 'Enterprise Smart Vending Operations, Telemetry, and Fleet Management Platform',
+  icons: {
+    icon: '/logo/vendsago-icon.png',
+  },
 };
 
 export default function RootLayout({

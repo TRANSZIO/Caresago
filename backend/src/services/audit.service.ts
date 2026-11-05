@@ -1,6 +1,48 @@
 import { prisma } from '../config/database';
 import { logService } from './log.service';
 
+function extractUpdatedFields(oldData: unknown, newData: unknown): Record<string, unknown> {
+  if (!newData || typeof newData !== 'object') {
+    return (newData as Record<string, unknown>) ?? {};
+  }
+
+  // If newData is already an isolated updated payload (no id or created_at)
+  if (!oldData || typeof oldData !== 'object') {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(newData as Record<string, unknown>)) {
+      if (!['id', 'created_at', 'updated_at', 'deleted_at', 'general_conf_raw', 'payment_conf_raw'].includes(k)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  }
+
+  // Extract modified fields only
+  const diff: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(newData as Record<string, unknown>)) {
+    if (['id', 'created_at', 'updated_at', 'deleted_at', 'general_conf_raw', 'payment_conf_raw'].includes(key)) {
+      continue;
+    }
+    const oldValue = (oldData as Record<string, unknown>)[key];
+    if (JSON.stringify(oldValue) !== JSON.stringify(value)) {
+      diff[key] = value;
+    }
+  }
+
+  if (Object.keys(diff).length > 0) {
+    return diff;
+  }
+
+  // If no diff detected, clean newData
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(newData as Record<string, unknown>)) {
+    if (!['id', 'created_at', 'updated_at', 'deleted_at', 'general_conf_raw', 'payment_conf_raw'].includes(k)) {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
 export class AuditService {
   private static instance: AuditService;
 
@@ -21,6 +63,10 @@ export class AuditService {
     level?: 'INFO' | 'WARN' | 'ERROR' | 'SECURITY';
     message?: string;
   }) {
+    if (params.entity_type?.toUpperCase() === 'MQTT' || params.action?.toUpperCase().startsWith('MQTT')) {
+      return;
+    }
+
     try {
       await prisma.history.create({
         data: {
@@ -40,6 +86,7 @@ export class AuditService {
       }
 
       const defaultMessage = `${params.action.replace(/_/g, ' ')} for ${params.entity_type} #${params.entity_id}`;
+      const updatedData = extractUpdatedFields(params.old_data, params.new_data);
 
       await logService.log({
         level,
@@ -50,8 +97,7 @@ export class AuditService {
         metadata: {
           entity_type: params.entity_type,
           entity_id: params.entity_id,
-          old_data: params.old_data,
-          new_data: params.new_data,
+          updated_data: updatedData,
         },
       });
     } catch (err) {
