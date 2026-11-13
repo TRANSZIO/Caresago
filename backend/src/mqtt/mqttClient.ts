@@ -80,7 +80,7 @@ class MQTTService {
   }
 
   /**
-   * Publishes message to a target topic (restricted exclusively to caresago/vmcpub/+)
+   * Publishes outgoing messages to caresago/vmcsub/DEVICE_ID
    */
   publish(topic: string, message: string | any, qos: 0 | 1 | 2 = 1): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -89,11 +89,10 @@ class MQTTService {
         return resolve();
       }
 
-      // Enforce caresago/vmcpub topic pattern (redirect any legacy vmcsub topics to vmcpub)
-      let targetTopic = topic;
-      if (targetTopic.startsWith('caresago/vmcsub/')) {
-        targetTopic = targetTopic.replace('caresago/vmcsub/', 'caresago/vmcpub/');
-      }
+      // Server-to-board messages must use vmcsub.
+      const targetTopic = topic.startsWith('caresago/')
+        ? topic.replace(/^caresago\/(?:vmcpub|vmcsub)\//, 'caresago/vmcsub/')
+        : `caresago/vmcsub/${topic}`;
 
       const payloadStr = typeof message === 'string' ? message : JSON.stringify(message);
 
@@ -119,10 +118,10 @@ class MQTTService {
   }
 
   /**
-   * Helper to publish directly to a machine topic: caresago/vmcpub/${machineId}
+   * Helper to publish directly to a machine topic: caresago/vmcsub/${machineId}
    */
   publishToMachine(machineId: string, message: string, qos: 0 | 1 | 2 = 1): Promise<void> {
-    return this.publish(`caresago/vmcpub/${machineId}`, message, qos);
+    return this.publish(`caresago/vmcsub/${machineId}`, message, qos);
   }
 
   /**
