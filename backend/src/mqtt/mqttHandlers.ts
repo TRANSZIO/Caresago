@@ -330,7 +330,7 @@ async function handleInventoryTelemetry(
     '1003': '1509',
     '1509': 100,
   };
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(ackPayload));
   console.log(`📤 [MQTT] Sent Inventory ACK (1509: 100) to topic: ${pubTopic}`);
 }
@@ -554,7 +554,7 @@ async function handleDynamicQrRequest(
     '1056': qrDataPayload,
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(paymentPayload));
   console.log(`📤 [MQTT] Dynamic Payment JSON (1510) published to ${pubTopic} for txn ${txnId} (Mode: ${upiCode}, Format: ${isStringType ? 'STRING' : 'HEX_ARRAY'})`);
 }
@@ -598,7 +598,7 @@ export async function publishStaticQrToMachine(
     '1056': qrDataPayload,
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(paymentPayload));
 
   // Verify and store static QR in database record
@@ -639,7 +639,7 @@ export async function publishPaymentQrCommand(
     '1056': qrDataPayload,
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(paymentPayload));
   console.log(`📤 [MQTT] Payment JSON (1510) published to ${pubTopic} (Mode: ${upiMode}, Format: ${isStringType ? 'STRING' : 'HEX_ARRAY'})`);
 }
@@ -771,7 +771,7 @@ async function handleDispenseFeedback(
     '1003': '1500',
     '1500': 100,
   };
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(ackPayload));
   console.log(`📤 [MQTT] Sent Vending Feedback ACK (1500: 100) to topic: ${pubTopic}`);
 }
@@ -825,7 +825,7 @@ export async function publishConfigModel1_Flags(
     },
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(payload));
   console.log(`📤 [MQTT] [Model 1] Published Flags Config (1050/1051) to ${pubTopic}`);
 }
@@ -881,7 +881,7 @@ export async function publishConfigModel2_General(
     },
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(payload));
   console.log(`📤 [MQTT] [Model 2] Published General Config (1032) to ${pubTopic}`);
 }
@@ -937,7 +937,7 @@ export async function publishConfigModel3_Payment(
     },
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(payload));
   console.log(`📤 [MQTT] [Model 3] Published Payment Config (1005) to ${pubTopic}`);
 }
@@ -995,7 +995,7 @@ export async function publishConfigModel4_Springs(
     },
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(payload));
   console.log(`📤 [MQTT] [Model 4] Published Springs Config (1024) to ${pubTopic}`);
 }
@@ -1100,7 +1100,7 @@ export async function publishMachineConfiguration(
     },
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(configPayload));
   console.log(`📤 [MQTT] [Step 2] Published Full hardware configuration (1503) to topic: ${pubTopic}`);
 }
@@ -1150,7 +1150,7 @@ export async function publishDispenseCommand(
     },
   };
 
-  const pubTopic = `caresago/vmcpub/${machineId}`;
+  const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(dispensePayload));
   console.log(`📤 [MQTT] Dispense request (1500) published to ${pubTopic} for transaction: ${transactionId}`);
 }
