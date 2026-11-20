@@ -11,6 +11,8 @@ import { userService } from '../../../services/user.service';
 import { useAuth } from '../../../providers/AuthProvider';
 import { convertFileToWebPBase64 } from '../../../lib/image-compress';
 import { SpiralIcon } from '../../../components/common/SpiralIcon';
+import { usePermission } from '../../../hooks/usePermission';
+import { PERMISSIONS } from '../../../lib/constants';
 import {
   Cpu,
   ArrowLeft,
@@ -32,11 +34,10 @@ export default function CreateMachinePage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
 
   const isSuperAdmin = currentUser?.roles?.includes('SUPER_ADMIN') || currentUser?.username === 'superadmin';
-  const isOem = currentUser?.roles?.includes('OEM');
-  const isManager = currentUser?.roles?.includes('MANAGER');
-  const canManageMachines = isSuperAdmin || isOem || isManager;
+  const canCreateMachine = isSuperAdmin || hasPermission(PERMISSIONS.MACHINE_CREATE);
 
   // Form State
   const [machineId, setMachineId] = useState('');
@@ -109,7 +110,7 @@ export default function CreateMachinePage() {
   const { data: usersData } = useQuery({
     queryKey: ['users-assign-list'],
     queryFn: () => userService.listUsers({ limit: 100 }),
-    enabled: canManageMachines,
+    enabled: canCreateMachine,
   });
 
   const createMutation = useMutation({

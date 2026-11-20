@@ -8,6 +8,9 @@ import { AppLayout } from '../../../components/layout/AppLayout';
 import { PageBreadcrumbs } from '../../../components/common/PageBreadcrumbs';
 import { vendingService } from '../../../services/vending.service';
 import { convertFileToWebPBase64 } from '../../../lib/image-compress';
+import { useAuth } from '../../../providers/AuthProvider';
+import { usePermission } from '../../../hooks/usePermission';
+import { PERMISSIONS } from '../../../lib/constants';
 import {
   Package,
   ArrowLeft,
@@ -63,6 +66,13 @@ function generateCodeFromName(name: string): string {
 export default function CreateProductPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
+
+  const isSuperAdmin =
+    currentUser?.roles?.includes('SUPER_ADMIN') ||
+    currentUser?.username?.toLowerCase() === 'superadmin';
+  const canCreateProduct = isSuperAdmin || hasPermission(PERMISSIONS.PRODUCT_CREATE);
 
   // Form State
   const [name, setName] = useState('');
@@ -249,6 +259,31 @@ export default function CreateProductPage() {
     isCheckingCode ||
     isConvertingImage ||
     (codeAvailability.checked && !codeAvailability.available);
+
+  if (!canCreateProduct) {
+    return (
+      <AppLayout>
+        <div className="p-8 max-w-lg mx-auto text-center space-y-4 mt-12">
+          <div className="p-4 bg-red-500/10 text-red-500 rounded-2xl inline-block">
+            <AlertTriangle className="h-10 w-10 mx-auto" />
+          </div>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Access Denied</h2>
+          <p className="text-xs text-slate-500">
+            You do not have the required &lsquo;PRODUCT_CREATE&rsquo; permission to register new merchandise items.
+          </p>
+          <div>
+            <Link
+              href="/products"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-xl text-xs font-bold"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back to Products Catalog
+            </Link>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
 
   return (
     <AppLayout>

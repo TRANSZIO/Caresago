@@ -3,6 +3,7 @@ import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
 import { publishMachineConfiguration } from '../mqtt/mqttHandlers';
 import { auditService } from './audit.service';
+import { authorizationService } from './authorization.service';
 
 export interface UpdateSpringParams {
   is_enabled?: boolean;
@@ -24,7 +25,38 @@ export class InventoryService {
     return InventoryService.instance;
   }
 
-  async getMachineInventory(machineId: number) {
+  private async checkHierarchyAccessForMachine(
+    machine: { assigned_user_id: number | null; created_by: number | null },
+    userId: number
+  ) {
+    const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(userId);
+    if (isSuperAdmin) return true;
+
+    const subordinateIds = await authorizationService.getSubordinateUserIds(userId);
+    const hasAccess =
+      (machine.assigned_user_id !== null && subordinateIds.includes(machine.assigned_user_id)) ||
+      (machine.created_by !== null && subordinateIds.includes(machine.created_by));
+
+    if (!hasAccess) {
+      throw new Error('Access denied: You do not have permission to access inventory for this machine.');
+    }
+    return true;
+  }
+
+  async getMachineInventory(machineId: number, requestingUserId?: number) {
+    const machine = await prisma.machine.findUnique({
+      where: { id: machineId },
+      select: { id: true, assigned_user_id: true, created_by: true, deleted_at: true },
+    });
+
+    if (!machine || machine.deleted_at) {
+      throw new Error('Machine not found');
+    }
+
+    if (requestingUserId) {
+      await this.checkHierarchyAccessForMachine(machine, requestingUserId);
+    }
+
     const springs = await prisma.machineSpring.findMany({
       where: { machine_id: machineId },
       orderBy: { spring_number: 'asc' },
@@ -47,13 +79,17 @@ export class InventoryService {
     };
   }
 
-  async updateSpring(springId: number, params: UpdateSpringParams) {
+  async updateSpring(springId: number, params: UpdateSpringParams, updaterId?: number) {
     const spring = await prisma.machineSpring.findUnique({
       where: { id: springId },
       include: { machine: true },
     });
 
-    if (!spring) throw new Error('Spring not found');
+    if (!spring || spring.machine.deleted_at) throw new Error('Spring not found');
+
+    if (updaterId) {
+      await this.checkHierarchyAccessForMachine(spring.machine, updaterId);
+    }
 
     const updated = await prisma.machineSpring.update({
       where: { id: springId },
@@ -93,19 +129,24 @@ export class InventoryService {
         item_number: updated.item_number,
         is_enabled: updated.is_enabled,
       },
+      changed_by: updaterId,
       message: `Spiral coil #${spring.spring_number} updated for machine ${spring.machine.machine_id}`,
     });
 
     return updated;
   }
 
-  async refillSpring(springId: number, quantity?: number) {
+  async refillSpring(springId: number, quantity?: number, updaterId?: number) {
     const spring = await prisma.machineSpring.findUnique({
       where: { id: springId },
       include: { machine: true },
     });
 
-    if (!spring) throw new Error('Spring not found');
+    if (!spring || spring.machine.deleted_at) throw new Error('Spring not found');
+
+    if (updaterId) {
+      await this.checkHierarchyAccessForMachine(spring.machine, updaterId);
+    }
 
     const targetStock = quantity !== undefined ? Math.min(spring.capacity, quantity) : spring.capacity;
 
@@ -129,16 +170,34 @@ export class InventoryService {
 
     await publishMachineConfiguration(spring.machine.id, spring.machine.machine_id, spring.machine.vendor_id, 'MODEL_4');
 
+    if (updaterId) {
+      await auditService.recordHistory({
+        entity_type: 'MACHINE_SPRING',
+        entity_id: spring.id,
+        action: 'INVENTORY_REFILLED',
+        new_data: {
+          spring_number: spring.spring_number,
+          new_stock: targetStock,
+        },
+        changed_by: updaterId,
+        message: `Spiral coil #${spring.spring_number} refilled to ${targetStock} for machine ${spring.machine.machine_id}`,
+      });
+    }
+
     return updated;
   }
 
-  async refillAllMachineSprings(machineId: number) {
+  async refillAllMachineSprings(machineId: number, updaterId?: number) {
     const machine = await prisma.machine.findUnique({
       where: { id: machineId },
       include: { springs: true },
     });
 
-    if (!machine) throw new Error('Machine not found');
+    if (!machine || machine.deleted_at) throw new Error('Machine not found');
+
+    if (updaterId) {
+      await this.checkHierarchyAccessForMachine(machine, updaterId);
+    }
 
     for (const spring of machine.springs) {
       await prisma.machineSpring.update({
@@ -157,6 +216,17 @@ export class InventoryService {
     });
 
     await publishMachineConfiguration(machine.id, machine.machine_id, machine.vendor_id, 'MODEL_4');
+
+    if (updaterId) {
+      await auditService.recordHistory({
+        entity_type: 'MACHINE',
+        entity_id: machineId,
+        action: 'INVENTORY_REFILLED_ALL',
+        new_data: { machine_id: machine.machine_id, springs_count: machine.springs.length },
+        changed_by: updaterId,
+        message: `All springs refilled for machine ${machine.machine_name} (${machine.machine_id})`,
+      });
+    }
 
     return { success: true, message: 'All machine springs refilled to maximum capacity.' };
   }

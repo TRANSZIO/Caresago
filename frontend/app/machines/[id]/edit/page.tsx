@@ -9,6 +9,8 @@ import { PageBreadcrumbs } from '../../../../components/common/PageBreadcrumbs';
 import { vendingService } from '../../../../services/vending.service';
 import { userService } from '../../../../services/user.service';
 import { useAuth } from '../../../../providers/AuthProvider';
+import { usePermission } from '../../../../hooks/usePermission';
+import { PERMISSIONS } from '../../../../lib/constants';
 import { convertFileToWebPBase64 } from '../../../../lib/image-compress';
 import {
   Cpu,
@@ -38,11 +40,10 @@ export default function EditMachinePage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
 
   const isSuperAdmin = currentUser?.roles?.includes('SUPER_ADMIN') || currentUser?.username === 'superadmin';
-  const isOem = currentUser?.roles?.includes('OEM');
-  const isManager = currentUser?.roles?.includes('MANAGER');
-  const canManageMachines = isSuperAdmin || isOem || isManager;
+  const canUpdateMachine = isSuperAdmin || hasPermission(PERMISSIONS.MACHINE_UPDATE);
 
   // Form State
   const [machineName, setMachineName] = useState('');
@@ -75,7 +76,7 @@ export default function EditMachinePage() {
   const { data: usersData } = useQuery({
     queryKey: ['users-assign-list'],
     queryFn: () => userService.listUsers({ limit: 100 }),
-    enabled: canManageMachines,
+    enabled: canUpdateMachine,
   });
 
   // Pre-fill form when machine data arrives

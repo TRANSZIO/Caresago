@@ -6,11 +6,13 @@ const AUTH_COOKIE_NAME = 'caresago_auth_token';
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Let Next.js internal static assets and api pass through
+  // Let Next.js internal static assets, public logo files, and files with extensions pass through
   if (
     pathname.startsWith('/_next') ||
     pathname.startsWith('/static') ||
-    pathname.startsWith('/favicon.ico')
+    pathname.startsWith('/logo') ||
+    pathname.startsWith('/favicon.ico') ||
+    pathname.includes('.')
   ) {
     return NextResponse.next();
   }
@@ -41,5 +43,14 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+  matcher: [
+    /*
+     * Match all request paths except:
+     * - api routes
+     * - _next/static (static files)
+     * - _next/image (image optimization files)
+     * - favicon.ico, logo, and static assets with extensions (.png, .jpg, .svg, etc.)
+     */
+    '/((?!api|_next/static|_next/image|favicon.ico|logo/|.*\\..*).*)',
+  ],
 };

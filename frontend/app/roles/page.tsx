@@ -256,7 +256,7 @@ export default function RolesPage() {
   // Scoped visible roles depending on whether Super Admin is in Platform or OEM roles tab
   const visibleRoles = useMemo(() => {
     if (!isSuperAdmin) {
-      return operationalRoles;
+      return operationalRoles.filter((r) => !isPlatformRole(r));
     }
     if (activeTab === 'platform') {
       return platformRoles;
@@ -296,7 +296,7 @@ export default function RolesPage() {
   // Aggregate Metrics (CPIP style)
   const totalRolesCount = isSuperAdmin
     ? (activeTab === 'platform' ? platformRoles.length : oemRoles.length)
-    : operationalRoles.length;
+    : visibleRoles.length;
   const totalUserAssignments = useMemo(() => {
     return visibleRoles.reduce((sum, r) => sum + (r._count?.user_roles || 0), 0);
   }, [visibleRoles]);

@@ -9,6 +9,8 @@ import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { PageBreadcrumbs } from '../../components/common/PageBreadcrumbs';
 import { vendingService } from '../../services/vending.service';
 import { useAuth } from '../../providers/AuthProvider';
+import { usePermission } from '../../hooks/usePermission';
+import { PERMISSIONS } from '../../lib/constants';
 import {
   Package,
   Plus,
@@ -44,10 +46,15 @@ function ProductsContent() {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
 
   const isSuperAdmin =
     currentUser?.roles?.includes('SUPER_ADMIN') ||
     currentUser?.username?.toLowerCase() === 'superadmin';
+
+  const canCreateProduct = isSuperAdmin || hasPermission(PERMISSIONS.PRODUCT_CREATE);
+  const canUpdateProduct = isSuperAdmin || hasPermission(PERMISSIONS.PRODUCT_UPDATE);
+  const canDeleteProduct = isSuperAdmin || hasPermission(PERMISSIONS.PRODUCT_DELETE);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -140,13 +147,15 @@ function ProductsContent() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Link
-            href="/products/create"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white text-xs font-bold uppercase tracking-wider rounded-xl shadow-md transition-all cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            Add Product
-          </Link>
+          {canCreateProduct && (
+            <Link
+              href="/products/create"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white text-xs font-bold uppercase tracking-wider rounded-xl shadow-md transition-all cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add Product
+            </Link>
+          )}
         </div>
       </div>
 
@@ -257,13 +266,15 @@ function ProductsContent() {
               <p className="text-xs text-slate-500 max-w-sm text-center">
                 Add your first dispensable merchandise item or adjust your search filters.
               </p>
-              <Link
-                href="/products/create"
-                className="inline-flex items-center gap-2 px-4 py-2 mt-2 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white text-xs font-bold rounded-xl shadow transition"
-              >
-                <Plus className="h-4 w-4" />
-                Add Product
-              </Link>
+              {canCreateProduct && (
+                <Link
+                  href="/products/create"
+                  className="inline-flex items-center gap-2 px-4 py-2 mt-2 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white text-xs font-bold rounded-xl shadow transition"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Product
+                </Link>
+              )}
             </div>
           ) : (
             <table className="w-full text-left border-collapse text-xs">
@@ -276,7 +287,7 @@ function ProductsContent() {
                   <th className="py-2.5 px-4">CATEGORY</th>
                   <th className="py-2.5 px-4">CREATED BY</th>
                   <th className="py-2.5 px-4 text-center">STATUS</th>
-                  <th className="py-2.5 px-4 text-right">ACTIONS</th>
+                  {(canUpdateProduct || canDeleteProduct) && <th className="py-2.5 px-4 text-right">ACTIONS</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
@@ -368,31 +379,37 @@ function ProductsContent() {
                     </td>
 
                     {/* Actions */}
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Link
-                          href={`/products/${prod.id}/edit`}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition inline-flex items-center justify-center cursor-pointer"
-                          title="Edit Product"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDeleteConfirmModal({
-                              isOpen: true,
-                              productId: prod.id,
-                              productName: prod.name,
-                            });
-                          }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                          title="Delete Product"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
+                    {(canUpdateProduct || canDeleteProduct) && (
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {canUpdateProduct && (
+                            <Link
+                              href={`/products/${prod.id}/edit`}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition inline-flex items-center justify-center cursor-pointer"
+                              title="Edit Product"
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Link>
+                          )}
+                          {canDeleteProduct && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteConfirmModal({
+                                  isOpen: true,
+                                  productId: prod.id,
+                                  productName: prod.name,
+                                });
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              title="Delete Product"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

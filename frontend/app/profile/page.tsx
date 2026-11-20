@@ -348,9 +348,9 @@ function ProfileContent() {
     createConfigMutation.mutate({
       provider,
       merchant_id: merchantId,
-      store_id: storeId || undefined,
-      terminal_id: terminalId || undefined,
-      provider_id: providerId || undefined,
+      store_id: storeId.trim() || undefined,
+      terminal_id: terminalId.trim() || undefined,
+      provider_id: providerId.trim() || undefined,
       client_id: clientId || undefined,
       client_secret: clientSecret || undefined,
       api_key: apiKey || undefined,
@@ -369,9 +369,9 @@ function ProfileContent() {
       id: editingConfig.id,
       payload: {
         merchant_id: editMerchantId,
-        store_id: editStoreId || undefined,
-        terminal_id: editTerminalId || undefined,
-        provider_id: editProviderId || undefined,
+        store_id: editStoreId.trim() ? editStoreId.trim() : null,
+        terminal_id: editTerminalId.trim() ? editTerminalId.trim() : null,
+        provider_id: editProviderId.trim() ? editProviderId.trim() : null,
         environment: editEnvironment,
         client_id: editClientId || undefined,
         client_secret: editClientSecret || undefined,
@@ -2011,11 +2011,11 @@ function ProfileContent() {
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                    Store ID
+                    Store ID (Optional)
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. STORE_001"
+                    placeholder="e.g. STORE_001 (Optional)"
                     value={storeId}
                     onChange={(e) => setStoreId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 p-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
@@ -2027,7 +2027,7 @@ function ProfileContent() {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. TERM_001"
+                    placeholder="e.g. TERM_001 (Optional)"
                     value={terminalId}
                     onChange={(e) => setTerminalId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 p-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
@@ -2211,11 +2211,11 @@ function ProfileContent() {
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                    Store ID
+                    Store ID (Optional)
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. STORE_001"
+                    placeholder="e.g. STORE_001 (Optional)"
                     value={editStoreId}
                     onChange={(e) => setEditStoreId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 p-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
@@ -2223,11 +2223,11 @@ function ProfileContent() {
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                    Terminal ID
+                    Terminal ID (Optional)
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. TERM_001"
+                    placeholder="e.g. TERM_001 (Optional)"
                     value={editTerminalId}
                     onChange={(e) => setEditTerminalId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 p-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-white"

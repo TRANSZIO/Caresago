@@ -74,9 +74,9 @@ export class PaymentController {
         api_secret: validated.api_secret || undefined,
         salt_key: validated.salt_key || undefined,
         salt_index: validated.salt_index || undefined,
-        store_id: validated.store_id || undefined,
-        terminal_id: validated.terminal_id || undefined,
-        provider_id: validated.provider_id || undefined,
+        store_id: validated.store_id !== undefined ? (validated.store_id || null) : undefined,
+        terminal_id: validated.terminal_id !== undefined ? (validated.terminal_id || null) : undefined,
+        provider_id: validated.provider_id !== undefined ? (validated.provider_id || null) : undefined,
         created_by: currentUserId,
       });
 
@@ -112,9 +112,9 @@ export class PaymentController {
         api_secret: validated.api_secret || undefined,
         salt_key: validated.salt_key || undefined,
         salt_index: validated.salt_index || undefined,
-        store_id: validated.store_id || undefined,
-        terminal_id: validated.terminal_id || undefined,
-        provider_id: validated.provider_id || undefined,
+        store_id: validated.store_id !== undefined ? (validated.store_id || null) : undefined,
+        terminal_id: validated.terminal_id !== undefined ? (validated.terminal_id || null) : undefined,
+        provider_id: validated.provider_id !== undefined ? (validated.provider_id || null) : undefined,
       }, currentUserId);
 
       return ApiResponse.success(res, updated, 200, 'Payment configuration updated successfully');

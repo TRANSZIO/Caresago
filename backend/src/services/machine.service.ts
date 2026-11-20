@@ -77,6 +77,27 @@ export class MachineService {
   }
 
   /**
+   * Validates whether a user has permission to manage a machine based on hierarchy (creator / assigned user lineage)
+   */
+  async checkMachineHierarchyAccess(
+    machine: { assigned_user_id: number | null; created_by: number | null },
+    userId: number
+  ): Promise<boolean> {
+    const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(userId);
+    if (isSuperAdmin) return true;
+
+    const subordinateIds = await authorizationService.getSubordinateUserIds(userId);
+    const hasAccess =
+      (machine.assigned_user_id !== null && subordinateIds.includes(machine.assigned_user_id)) ||
+      (machine.created_by !== null && subordinateIds.includes(machine.created_by));
+
+    if (!hasAccess) {
+      throw new Error('Access denied: You do not have permission to manage this machine within your hierarchy.');
+    }
+    return true;
+  }
+
+  /**
    * Lists machines with organizational hierarchy & scoping enforcement
    */
   async listMachines(params: {
@@ -293,6 +314,8 @@ export class MachineService {
       throw new Error('Machine not found');
     }
 
+    await this.checkMachineHierarchyAccess(machine, updaterId);
+
     const updated = await prisma.machine.update({
       where: { id },
       data: {
@@ -335,7 +358,9 @@ export class MachineService {
    */
   async deleteMachine(id: number, deleterId: number) {
     const machine = await prisma.machine.findUnique({ where: { id } });
-    if (!machine) throw new Error('Machine not found');
+    if (!machine || machine.deleted_at) throw new Error('Machine not found');
+
+    await this.checkMachineHierarchyAccess(machine, deleterId);
 
     await prisma.machine.update({
       where: { id },
@@ -366,9 +391,13 @@ export class MachineService {
   /**
    * Pushes remote configuration to the vending machine over MQTT
    */
-  async syncConfigurationOverMqtt(machineDbId: number) {
+  async syncConfigurationOverMqtt(machineDbId: number, requestingUserId?: number) {
     const machine = await prisma.machine.findUnique({ where: { id: machineDbId } });
-    if (!machine) throw new Error('Machine not found');
+    if (!machine || machine.deleted_at) throw new Error('Machine not found');
+
+    if (requestingUserId) {
+      await this.checkMachineHierarchyAccess(machine, requestingUserId);
+    }
 
     await publishMachineConfiguration(machine.id, machine.machine_id, machine.vendor_id);
     return { success: true, message: `Configuration published to machine ${machine.machine_id}` };
@@ -384,6 +413,23 @@ export class MachineService {
     });
     if (!machine || machine.deleted_at) {
       throw new Error('Machine not found');
+    }
+
+    await this.checkMachineHierarchyAccess(machine, updaterId);
+
+    // Permission enforcement for Model 1 status flags:
+    // Super Admin controls both flags; Assigned User controls User Status (1051);
+    // Users with MACHINE_CONFIG in hierarchy control Admin Status (1050).
+    const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(updaterId);
+    const hasConfigPerm = await authorizationService.hasPermission(updaterId, 'MACHINE_CONFIG');
+    const isAssigned = machine.assigned_user_id === updaterId;
+
+    if (params.admin_flag !== undefined && !isSuperAdmin && !hasConfigPerm) {
+      throw new Error('Permission denied: Only administrators with MACHINE_CONFIG permission can modify Admin Status flag (1050).');
+    }
+
+    if (params.user_flag !== undefined && !isSuperAdmin && !isAssigned && !hasConfigPerm) {
+      throw new Error('Permission denied: You do not have permission to modify the User Status flag (1051).');
     }
 
     const existingConfig = machine.config;
@@ -523,9 +569,13 @@ export class MachineService {
   /**
    * Triggers test vend / remote dispense command over MQTT
    */
-  async triggerTestVend(machineDbId: number, springNumber: number = 1, amount: number = 5) {
+  async triggerTestVend(machineDbId: number, springNumber: number = 1, amount: number = 5, requestingUserId?: number) {
     const machine = await prisma.machine.findUnique({ where: { id: machineDbId } });
-    if (!machine) throw new Error('Machine not found');
+    if (!machine || machine.deleted_at) throw new Error('Machine not found');
+
+    if (requestingUserId) {
+      await this.checkMachineHierarchyAccess(machine, requestingUserId);
+    }
 
     const txnId = `TEST${Date.now()}`;
     await prisma.machineTransaction.create({
@@ -553,12 +603,16 @@ export class MachineService {
   /**
    * Pushes static QR update to hardware and updates verified qr_data in DB
    */
-  async updateStaticQr(machineDbId: number) {
+  async updateStaticQr(machineDbId: number, requestingUserId?: number) {
     const machine = await prisma.machine.findUnique({
       where: { id: machineDbId },
       include: { config: true },
     });
     if (!machine || machine.deleted_at) throw new Error('Machine not found');
+
+    if (requestingUserId) {
+      await this.checkMachineHierarchyAccess(machine, requestingUserId);
+    }
 
     const payOpts = (machine.config?.payment_options as any) || {};
     const upiCategory = Number(payOpts.upi_category || 155);

@@ -21,11 +21,28 @@ export class RoleController {
 
   static async getRoleById(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
+      const currentUserId = req.user?.id;
       const roleId = parseInt(req.params.id as string, 10);
       const role = await roleService.getRoleById(roleId);
       if (!role) {
         return ApiResponse.error(res, ERROR_CODES.RESOURCE_NOT_FOUND, 'Role not found.', 404);
       }
+
+      if (currentUserId) {
+        const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(currentUserId);
+        if (!isSuperAdmin) {
+          const subordinateIds = await authorizationService.getSubordinateUserIds(currentUserId);
+          if (!role.created_by || !subordinateIds.includes(role.created_by)) {
+            return ApiResponse.error(
+              res,
+              ERROR_CODES.FORBIDDEN,
+              'Access denied: You can only view roles created within your organization.',
+              403
+            );
+          }
+        }
+      }
+
       return ApiResponse.success(res, role);
     } catch (err) {
       next(err);

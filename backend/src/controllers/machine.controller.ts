@@ -147,7 +147,7 @@ export class MachineController {
   static async syncConfig(req: AuthenticatedRequest, res: Response) {
     try {
       const id = parseInt(req.params.id as string, 10);
-      const result = await machineService.syncConfigurationOverMqtt(id);
+      const result = await machineService.syncConfigurationOverMqtt(id, req.user!.id);
       return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });
@@ -160,7 +160,7 @@ export class MachineController {
       const springNumber = req.body.spring_number ? parseInt(req.body.spring_number, 10) : 1;
       const amount = req.body.amount ? parseFloat(req.body.amount) : 5;
 
-      const result = await machineService.triggerTestVend(id, springNumber, amount);
+      const result = await machineService.triggerTestVend(id, springNumber, amount, req.user!.id);
       return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });
@@ -170,7 +170,7 @@ export class MachineController {
   static async updateStaticQr(req: AuthenticatedRequest, res: Response) {
     try {
       const id = parseInt(req.params.id as string, 10);
-      const result = await machineService.updateStaticQr(id);
+      const result = await machineService.updateStaticQr(id, req.user!.id);
       return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });

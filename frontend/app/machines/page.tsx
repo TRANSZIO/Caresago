@@ -28,16 +28,19 @@ import {
 import { SpiralIcon } from '../../components/common/SpiralIcon';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { usePermission } from '../../hooks/usePermission';
+import { PERMISSIONS } from '../../lib/constants';
 
 export default function MachinesPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
 
   const isSuperAdmin = currentUser?.roles?.includes('SUPER_ADMIN') || currentUser?.username === 'superadmin';
-  const isOem = currentUser?.roles?.includes('OEM');
-  const isManager = currentUser?.roles?.includes('MANAGER');
-  const canManageMachines = isSuperAdmin || isOem || isManager;
+  const canCreateMachine = isSuperAdmin || hasPermission(PERMISSIONS.MACHINE_CREATE);
+  const canUpdateMachine = isSuperAdmin || hasPermission(PERMISSIONS.MACHINE_UPDATE);
+  const canDeleteMachine = isSuperAdmin || hasPermission(PERMISSIONS.MACHINE_DELETE);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -129,7 +132,7 @@ export default function MachinesPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {canManageMachines && (
+            {canCreateMachine && (
               <Link
                 href="/machines/create"
                 className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-500 hover:to-teal-600 text-white text-xs font-bold uppercase tracking-wider rounded-xl shadow-md transition-all cursor-pointer"
@@ -368,7 +371,7 @@ export default function MachinesPage() {
                             </Link>
 
                             {/* Edit Page */}
-                            {canManageMachines && (
+                            {canUpdateMachine && (
                               <Link
                                 href={`/machines/${m.id}/edit`}
                                 className="p-1.5 rounded-lg text-slate-400 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
@@ -379,7 +382,7 @@ export default function MachinesPage() {
                             )}
 
                             {/* Deactivate */}
-                            {canManageMachines && (
+                            {canDeleteMachine && (
                               <button
                                 type="button"
                                 onClick={() => {

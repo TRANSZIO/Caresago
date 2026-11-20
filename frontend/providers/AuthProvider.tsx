@@ -54,6 +54,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       document.cookie = `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; path=/; max-age=604800; SameSite=Lax`;
     }
 
+    // Maximum 5-second fallback timer so the user is never stuck in loading state indefinitely
+    const safetyTimer = setTimeout(() => {
+      setIsLoading(false);
+    }, 5000);
+
     try {
       const data = await authService.getSession();
       setUser(data.user);
@@ -63,6 +68,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(null);
       removeStoredToken();
     } finally {
+      clearTimeout(safetyTimer);
       setIsLoading(false);
     }
   }, []);
@@ -121,6 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setUser(data.user);
       setSession(data.session ?? null);
+      setIsLoading(false);
 
       // Connect WebSocket immediately after authentication
       wsClient.connect();
@@ -179,7 +186,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         refreshSession: fetchSession,
       }}
     >
-      {isLoading && !isPublicRoute ? (
+      {isLoading && !user && !isPublicRoute ? (
         <div className="flex h-screen w-screen items-center justify-center bg-slate-50 dark:bg-slate-950 font-ubuntu">
           <div className="flex flex-col items-center gap-4">
             <div className="h-10 w-10 animate-spin rounded-full border-4 border-emerald-500 border-t-transparent"></div>

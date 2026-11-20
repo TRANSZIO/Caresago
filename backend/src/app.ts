@@ -26,6 +26,7 @@ import productRoutes from './routes/product.routes';
 import inventoryRoutes from './routes/inventory.routes';
 import transactionRoutes from './routes/transaction.routes';
 import machineErrorRoutes from './routes/machine-error.routes';
+import { TransactionController } from './controllers/transaction.controller';
 
 export function createApp(): Express {
   const app = express();
@@ -90,6 +91,15 @@ export function createApp(): Express {
 
   // API Routes (Prefix: /api/v1)
   const apiPrefix = env.API_PREFIX;
+
+  // Public Payment & Refund Webhooks (matching Coffee Vending, VendSago, and CPIP patterns)
+  app.post('/api/webhook/phonepe', TransactionController.handlePaymentWebhook);
+  app.post('/api/webhook/refund', TransactionController.handleRefundWebhook);
+  app.post('/api/webhook', TransactionController.handlePaymentWebhook);
+  app.post(`${apiPrefix}/webhook/phonepe`, TransactionController.handlePaymentWebhook);
+  app.post(`${apiPrefix}/webhook/refund`, TransactionController.handleRefundWebhook);
+  app.post(`${apiPrefix}/webhook`, TransactionController.handlePaymentWebhook);
+
   app.use(`${apiPrefix}/auth`, authRoutes);
   app.use(`${apiPrefix}/users`, userRoutes);
   app.use(`${apiPrefix}/roles`, roleRoutes);

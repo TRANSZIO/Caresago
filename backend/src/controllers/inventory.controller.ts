@@ -6,7 +6,7 @@ export class InventoryController {
   static async getMachineInventory(req: AuthenticatedRequest, res: Response) {
     try {
       const machineId = parseInt(req.params.machineId as string, 10);
-      const inventory = await inventoryService.getMachineInventory(machineId);
+      const inventory = await inventoryService.getMachineInventory(machineId, req.user!.id);
       return res.status(200).json({ success: true, data: inventory });
     } catch (error: any) {
       return res.status(error.status || 500).json({ success: false, message: error.message });
@@ -16,7 +16,7 @@ export class InventoryController {
   static async updateSpring(req: AuthenticatedRequest, res: Response) {
     try {
       const springId = parseInt(req.params.springId as string, 10);
-      const updated = await inventoryService.updateSpring(springId, req.body);
+      const updated = await inventoryService.updateSpring(springId, req.body, req.user!.id);
       return res.status(200).json({ success: true, data: updated });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });
@@ -27,7 +27,7 @@ export class InventoryController {
     try {
       const springId = parseInt(req.params.springId as string, 10);
       const quantity = req.body.quantity !== undefined ? parseInt(req.body.quantity, 10) : undefined;
-      const refilled = await inventoryService.refillSpring(springId, quantity);
+      const refilled = await inventoryService.refillSpring(springId, quantity, req.user!.id);
       return res.status(200).json({ success: true, data: refilled });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });
@@ -37,7 +37,7 @@ export class InventoryController {
   static async refillAllSprings(req: AuthenticatedRequest, res: Response) {
     try {
       const machineId = parseInt(req.params.machineId as string, 10);
-      const result = await inventoryService.refillAllMachineSprings(machineId);
+      const result = await inventoryService.refillAllMachineSprings(machineId, req.user!.id);
       return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });

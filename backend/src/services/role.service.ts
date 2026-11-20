@@ -104,8 +104,14 @@ export class RoleService {
     }
 
     const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(updatedBy);
-    if (!isSuperAdmin && existing.role_code === 'SUPER_ADMIN') {
-      throw new Error('Permission denied: You cannot modify the SUPER_ADMIN role.');
+    if (!isSuperAdmin) {
+      if (existing.role_code === 'SUPER_ADMIN' || existing.is_system_role || !existing.created_by) {
+        throw new Error('Permission denied: You cannot modify system or platform roles.');
+      }
+      const subordinateIds = await authorizationService.getSubordinateUserIds(updatedBy);
+      if (!subordinateIds.includes(existing.created_by)) {
+        throw new Error('Permission denied: You can only modify roles created by you or your subordinates.');
+      }
     }
 
     if (data.permission_ids && data.permission_ids.length > 0) {
@@ -159,8 +165,19 @@ export class RoleService {
     const existing = await prisma.role.findUnique({ where: { id: roleId } });
     if (!existing) throw new Error('Role not found.');
 
-    if (existing.is_system_role || existing.role_code === 'SUPER_ADMIN') {
-      throw new Error('Permission denied: System roles cannot be deleted.');
+    const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(deletedBy);
+    if (!isSuperAdmin) {
+      if (existing.is_system_role || existing.role_code === 'SUPER_ADMIN' || !existing.created_by) {
+        throw new Error('Permission denied: System or platform roles cannot be deleted.');
+      }
+      const subordinateIds = await authorizationService.getSubordinateUserIds(deletedBy);
+      if (!subordinateIds.includes(existing.created_by)) {
+        throw new Error('Permission denied: You can only delete roles created by you or your subordinates.');
+      }
+    } else {
+      if (existing.is_system_role || existing.role_code === 'SUPER_ADMIN') {
+        throw new Error('Permission denied: System roles cannot be deleted.');
+      }
     }
 
     await prisma.role.delete({ where: { id: roleId } });
@@ -261,7 +278,7 @@ export class RoleService {
     }
 
     // Operational roles (hide the internal root SUPER_ADMIN role from normal operational lists)
-    const enrichedRoles = roles
+    let enrichedRoles = roles
       .filter((role) => role.role_code !== 'SUPER_ADMIN' && role.role_name !== 'SUPER_ADMIN')
       .map((role) => {
         const creator = role.created_by ? creatorMap.get(role.created_by) || null : null;
@@ -281,6 +298,25 @@ export class RoleService {
             : null,
         };
       });
+
+    const isSuperAdmin = requesterUserId
+      ? await authorizationService.isGlobalSuperAdmin(requesterUserId)
+      : false;
+
+    // Non-superadmin users can ONLY see roles created by themselves or their subordinates.
+    // They must NEVER see roles created by Super Admin (like OEM_OWNER) or other organizations.
+    if (!isSuperAdmin && requesterUserId) {
+      const subordinateIds = await authorizationService.getSubordinateUserIds(requesterUserId);
+      const allowedCreatorIds = new Set(subordinateIds);
+      enrichedRoles = enrichedRoles.filter(
+        (r) =>
+          !r.is_super_admin_created &&
+          !r.is_system_role &&
+          r.created_by !== null &&
+          r.created_by !== undefined &&
+          allowedCreatorIds.has(r.created_by)
+      );
+    }
 
     // Handle scoping
     if (scope === 'super_admin_created' || scope === 'platform') {
