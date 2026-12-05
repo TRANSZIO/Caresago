@@ -12,6 +12,7 @@ import {
 } from '../mqtt/mqttHandlers';
 import { authorizationService } from './authorization.service';
 import { auditService } from './audit.service';
+import { isMachineHeartbeatOnline } from '../utils/heartbeat';
 
 export interface CreateMachineParams {
   machine_id: string;
@@ -44,11 +45,13 @@ export interface UpdateMachineConfigParams {
   spring_support?: number;
   quantity_max?: number;
   auto_vend?: boolean;
+  motor_feedback?: boolean;
   drop_sensor?: boolean;
   stock_visible?: boolean;
   stock_check?: boolean;
   error_auto?: boolean;
   error_timeout?: number;
+  heartbeat_time?: number;
   admin_flag?: number;
   user_flag?: number;
   model_type?: 'MODEL_1' | 'MODEL_2' | 'MODEL_3' | 'MODEL_4' | 'FULL';
@@ -87,11 +90,13 @@ export class MachineService {
     if (isSuperAdmin) return true;
 
     const subordinateIds = await authorizationService.getSubordinateUserIds(userId);
+    const isAssignedUser = machine.assigned_user_id === userId;
     const hasAccess =
-      (machine.assigned_user_id !== null && subordinateIds.includes(machine.assigned_user_id)) ||
-      (machine.created_by !== null && subordinateIds.includes(machine.created_by));
+      machine.assigned_user_id !== null
+        ? subordinateIds.includes(machine.assigned_user_id)
+        : machine.created_by !== null && subordinateIds.includes(machine.created_by);
 
-    if (!hasAccess) {
+    if (!hasAccess && !isAssignedUser) {
       throw new Error('Access denied: You do not have permission to manage this machine within your hierarchy.');
     }
     return true;
@@ -112,30 +117,98 @@ export class MachineService {
     const limit = Math.max(1, Math.min(100, params.limit || 20));
     const skip = (page - 1) * limit;
 
-    const where: Record<string, unknown> = {
-      deleted_at: null,
-    };
+    const andConditions: Record<string, unknown>[] = [{ deleted_at: null }];
 
-    // Scoping: If not Super Admin, user only sees machines assigned to themselves or their subordinates
+    // Scoping: If not Super Admin, user sees machines assigned within their hierarchy,
+    // or unassigned machines created within their hierarchy.
     if (!params.isSuperAdmin) {
       const subordinateIds = await authorizationService.getSubordinateUserIds(params.requestingUserId);
-      where.OR = [
-        { assigned_user_id: { in: subordinateIds } },
-        { created_by: { in: subordinateIds } },
-      ];
+      andConditions.push({
+        OR: [
+          { assigned_user_id: { in: subordinateIds } },
+          {
+            AND: [
+              { assigned_user_id: null },
+              { created_by: { in: subordinateIds } },
+            ],
+          },
+        ],
+      });
     }
 
-    if (params.search) {
-      where.OR = [
-        ...(where.OR ? (where.OR as unknown[]) : []),
-        { machine_id: { contains: params.search } },
-        { machine_name: { contains: params.search } },
-        { location: { contains: params.search } },
-      ];
+    if (params.search && params.search.trim()) {
+      const q = params.search.trim();
+      andConditions.push({
+        OR: [
+          { machine_id: { contains: q } },
+          { machine_name: { contains: q } },
+          { location: { contains: q } },
+          { vendor_id: { contains: q } },
+          { assigned_user: { username: { contains: q } } },
+          { assigned_user: { full_name: { contains: q } } },
+        ],
+      });
     }
 
-    if (params.status) {
-      where.status = params.status;
+    const normStatus = params.status ? params.status.trim().toUpperCase() : '';
+    const isDynamicHeartbeatStatus =
+      normStatus === 'ONLINE' || normStatus === 'OFFLINE' || normStatus === 'INACTIVE';
+
+    if (params.status && !isDynamicHeartbeatStatus) {
+      andConditions.push({ status: normStatus });
+    }
+
+    const where = { AND: andConditions };
+
+    const includeClause = {
+      assigned_user: {
+        select: { id: true, username: true, full_name: true, employee_id: true, email: true },
+      },
+      config: true,
+      springs: {
+        where: { spring_number: { gte: 1 } },
+        orderBy: { spring_number: 'asc' as const },
+        select: {
+          id: true,
+          machine_id: true,
+          spring_number: true,
+          is_enabled: true,
+          capacity: true,
+          current_stock: true,
+          low_stock: true,
+          item_number: true,
+          price: true,
+          product_id: true,
+          status: true,
+        },
+      },
+      _count: { select: { springs: true, transactions: true, errors: true } },
+    };
+
+    if (isDynamicHeartbeatStatus) {
+      const nowMs = Date.now();
+      const allMatched = await prisma.machine.findMany({
+        where,
+        orderBy: { created_at: 'desc' },
+        include: includeClause,
+      });
+
+      const filtered = allMatched.filter((m) => {
+        const isLive = isMachineHeartbeatOnline(m, nowMs);
+        if (normStatus === 'ONLINE') return isLive;
+        if (normStatus === 'INACTIVE') return m.status === 'INACTIVE' || m.status === 'DISABLED';
+        return !isLive;
+      });
+
+      return {
+        items: filtered.slice(skip, skip + limit),
+        pagination: {
+          page,
+          limit,
+          total: filtered.length,
+          totalPages: Math.ceil(filtered.length / limit),
+        },
+      };
     }
 
     const [items, total] = await Promise.all([
@@ -144,13 +217,7 @@ export class MachineService {
         skip,
         take: limit,
         orderBy: { created_at: 'desc' },
-        include: {
-          assigned_user: {
-            select: { id: true, username: true, full_name: true, employee_id: true, email: true },
-          },
-          config: true,
-          _count: { select: { springs: true, transactions: true, errors: true } },
-        },
+        include: includeClause,
       }),
       prisma.machine.count({ where }),
     ]);
@@ -178,6 +245,7 @@ export class MachineService {
         },
         config: true,
         springs: {
+          where: { spring_number: { gte: 1 } },
           orderBy: { spring_number: 'asc' },
           include: { product: true },
         },
@@ -250,11 +318,13 @@ export class MachineService {
         spring_support: springCount,
         quantity_max: 60,
         auto_vend: true,
+        motor_feedback: true,
         drop_sensor: true,
         stock_visible: true,
         stock_check: true,
         error_auto: true,
         error_timeout: 1,
+        heartbeat_time: 60,
         admin_flag: 200,
         user_flag: 200,
         payment_options: {
@@ -448,11 +518,13 @@ export class MachineService {
           spring_support: params.spring_support ?? existingConfig.spring_support,
           quantity_max: params.quantity_max ?? existingConfig.quantity_max,
           auto_vend: params.auto_vend ?? existingConfig.auto_vend,
+          motor_feedback: params.motor_feedback ?? existingConfig.motor_feedback,
           drop_sensor: params.drop_sensor ?? existingConfig.drop_sensor,
           stock_visible: params.stock_visible ?? existingConfig.stock_visible,
           stock_check: params.stock_check ?? existingConfig.stock_check,
           error_auto: params.error_auto ?? existingConfig.error_auto,
           error_timeout: params.error_timeout ?? existingConfig.error_timeout,
+          heartbeat_time: params.heartbeat_time ?? existingConfig.heartbeat_time,
           admin_flag: params.admin_flag ?? existingConfig.admin_flag,
           user_flag: params.user_flag ?? existingConfig.user_flag,
           payment_options: paymentOptionsMerged,
@@ -468,16 +540,53 @@ export class MachineService {
           spring_support: params.spring_support || 4,
           quantity_max: params.quantity_max || 60,
           auto_vend: params.auto_vend ?? true,
+          motor_feedback: params.motor_feedback ?? true,
           drop_sensor: params.drop_sensor ?? true,
           stock_visible: params.stock_visible ?? true,
           stock_check: params.stock_check ?? true,
           error_auto: params.error_auto ?? true,
           error_timeout: params.error_timeout ?? 1,
+          heartbeat_time: params.heartbeat_time ?? 60,
           admin_flag: params.admin_flag ?? 200,
           user_flag: params.user_flag ?? 200,
           payment_options: paymentOptionsMerged,
         },
       });
+    }
+
+    // Sync physical spring slots if spring_support count was changed in General Config
+    if (params.spring_support !== undefined && params.spring_support > 0) {
+      const targetSpringCount = Math.min(60, Math.max(1, Number(params.spring_support)));
+      const existingSprings = await prisma.machineSpring.findMany({
+        where: { machine_id: id },
+        orderBy: { spring_number: 'asc' },
+      });
+      const existingNums = new Set(existingSprings.map((s) => s.spring_number));
+      const missingSprings = [];
+      for (let i = 1; i <= targetSpringCount; i++) {
+        if (!existingNums.has(i)) {
+          missingSprings.push({
+            machine_id: id,
+            spring_number: i,
+            capacity: 10,
+            current_stock: 10,
+            item_number: i,
+            price: 5.0,
+            status: 'READY',
+          });
+        }
+      }
+      if (missingSprings.length > 0) {
+        await prisma.machineSpring.createMany({ data: missingSprings });
+      }
+      if (existingSprings.some((s) => s.spring_number > targetSpringCount)) {
+        await prisma.machineSpring.deleteMany({
+          where: {
+            machine_id: id,
+            spring_number: { gt: targetSpringCount },
+          },
+        });
+      }
     }
 
     // Sync to hardware over MQTT based on individual changes:
@@ -489,11 +598,13 @@ export class MachineService {
       params.spring_support !== undefined ||
       params.quantity_max !== undefined ||
       params.auto_vend !== undefined ||
+      params.motor_feedback !== undefined ||
       params.drop_sensor !== undefined ||
       params.stock_visible !== undefined ||
       params.stock_check !== undefined ||
       params.error_auto !== undefined ||
-      params.error_timeout !== undefined
+      params.error_timeout !== undefined ||
+      params.heartbeat_time !== undefined
     );
 
     let updatedModelName = 'FULL';
@@ -514,18 +625,12 @@ export class MachineService {
         updatedConfig.user_flag
       );
     } else if (params.model_type === 'MODEL_3' || (hasPaymentChanges && !hasGeneralChanges && !hasFlagsChanges)) {
-      // Model 3: Payment Configuration only (1005)
+      // Model 3: Payment Configuration only (1005) - QR code (1510) is pushed separately via Push & Verify to Board
       updatedModelName = 'MODEL_3_PAYMENT';
       updatedPayloadForLog = {
         payment_options: params.payment_options || paymentOptionsMerged,
       };
       await publishConfigModel3_Payment(machine.id, machine.machine_id, machine.vendor_id);
-
-      // Auto-push Static QR if static UPI mode (155 or 158) is configured
-      const mergedOpts = (paymentOptionsMerged || {}) as any;
-      if (mergedOpts.upi && [155, 158].includes(Number(mergedOpts.upi_category))) {
-        await publishStaticQrToMachine(machine.id, machine.machine_id, machine.vendor_id, Number(mergedOpts.upi_category));
-      }
     } else if (params.model_type === 'MODEL_2' || (hasGeneralChanges && !hasPaymentChanges && !hasFlagsChanges)) {
       // Model 2: General Configuration only (1032)
       updatedModelName = 'MODEL_2_GENERAL';
@@ -534,12 +639,13 @@ export class MachineService {
         item_vend_select: updatedConfig.item_vend_select,
         spring_support: updatedConfig.spring_support,
         quantity_max: updatedConfig.quantity_max,
+        motor_feedback: updatedConfig.motor_feedback,
         drop_sensor: updatedConfig.drop_sensor,
-        auto_vend: updatedConfig.auto_vend,
         stock_visible: updatedConfig.stock_visible,
         stock_check: updatedConfig.stock_check,
         error_auto: updatedConfig.error_auto,
         error_timeout: updatedConfig.error_timeout,
+        heartbeat_time: updatedConfig.heartbeat_time,
       };
       await publishConfigModel2_General(machine.id, machine.machine_id, machine.vendor_id);
     } else {
@@ -601,9 +707,13 @@ export class MachineService {
   }
 
   /**
-   * Pushes static QR update to hardware and updates verified qr_data in DB
+   * Pushes static QR update (1510) to hardware and updates verified qr_data in DB
    */
-  async updateStaticQr(machineDbId: number, requestingUserId?: number) {
+  async updateStaticQr(
+    machineDbId: number,
+    requestingUserId?: number,
+    overrides?: { static_qr_url?: string; upi_category?: number; payment_detail_id?: number | null }
+  ) {
     const machine = await prisma.machine.findUnique({
       where: { id: machineDbId },
       include: { config: true },
@@ -614,8 +724,22 @@ export class MachineService {
       await this.checkMachineHierarchyAccess(machine, requestingUserId);
     }
 
-    const payOpts = (machine.config?.payment_options as any) || {};
-    const upiCategory = Number(payOpts.upi_category || 155);
+    const existingPayOpts = (machine.config?.payment_options as any) || {};
+    const mergedPayOpts = {
+      ...existingPayOpts,
+      ...(overrides?.static_qr_url !== undefined ? { static_qr_url: overrides.static_qr_url } : {}),
+      ...(overrides?.upi_category !== undefined ? { upi_category: Number(overrides.upi_category) } : {}),
+      ...(overrides?.payment_detail_id !== undefined ? { payment_detail_id: overrides.payment_detail_id } : {}),
+    };
+
+    if (overrides && machine.config) {
+      await prisma.machineConfig.update({
+        where: { machine_id: machineDbId },
+        data: { payment_options: mergedPayOpts },
+      });
+    }
+
+    const upiCategory = Number(mergedPayOpts.upi_category || 155);
     const isStatic = upiCategory === 155 || upiCategory === 158;
 
     if (!isStatic) {
@@ -623,7 +747,7 @@ export class MachineService {
         success: false,
         qr_url: '',
         machine_id: machine.machine_id,
-        message: `Machine is configured for Dynamic UPI (${upiCategory === 156 ? '156 - Dynamic M1 Hex' : '157 - Dynamic M2 String'}). Static QR is only synced when Static UPI (155 Static Mono / 158 Static Color) is enabled.`,
+        message: `Machine is configured for Dynamic UPI (${upiCategory === 156 ? '156 - Dynamic M1 Hex' : '157 - Dynamic M2 String'}). Static QR is only pushed when Static UPI (155 Static Mono / 158 Static Color) is enabled.`,
       };
     }
 

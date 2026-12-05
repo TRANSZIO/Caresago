@@ -6,26 +6,43 @@ import { prisma } from '../config/database';
 import { EncryptionUtil } from '../utils/encryption';
 import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
+import { authorizationService } from '../services/authorization.service';
+
+function parseCsvList(input: unknown): string[] {
+  if (!input) return [];
+  const arr = Array.isArray(input) ? input : [input];
+  return arr
+    .flatMap((v) => String(v).split(','))
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 export class TransactionController {
   static async listTransactions(req: AuthenticatedRequest, res: Response) {
     try {
       const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
       const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
-      const machineId = req.query.machineId ? parseInt(req.query.machineId as string, 10) : undefined;
-      const status = req.query.status as string;
-      const startDate = req.query.startDate as string;
-      const endDate = req.query.endDate as string;
 
-      const isSuperAdmin = req.user?.roles?.includes('SUPER_ADMIN') ?? false;
+      const machineIds = parseCsvList(req.query.machineIds ?? req.query.machineId)
+        .map((id) => parseInt(id, 10))
+        .filter((id) => !isNaN(id) && id > 0);
+      const statuses = parseCsvList(req.query.statuses ?? req.query.status);
+      const paymentTypes = parseCsvList(req.query.paymentTypes ?? req.query.paymentType);
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+      const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
+      const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+
+      const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(req.user!.id);
 
       const result = await transactionService.listTransactions({
         requestingUserId: req.user!.id,
         isSuperAdmin,
         page,
         limit,
-        machineId,
-        status,
+        machineIds,
+        statuses,
+        paymentTypes,
+        search,
         startDate,
         endDate,
       });
@@ -39,10 +56,12 @@ export class TransactionController {
   static async getTransactionById(req: AuthenticatedRequest, res: Response) {
     try {
       const id = parseInt(req.params.id as string, 10);
-      const txn = await transactionService.getTransactionById(id);
+      const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(req.user!.id);
+      const txn = await transactionService.getTransactionById(id, req.user!.id, isSuperAdmin);
       return res.status(200).json({ success: true, data: txn });
     } catch (error: any) {
-      return res.status(404).json({ success: false, message: error.message });
+      const status = error.message?.startsWith('Access denied') ? 403 : 404;
+      return res.status(status).json({ success: false, message: error.message });
     }
   }
 
@@ -69,10 +88,12 @@ export class TransactionController {
     try {
       const id = parseInt(req.params.id as string, 10);
       const { reason } = req.body;
-      const result = await transactionService.refundTransaction(id, reason);
+      const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(req.user!.id);
+      const result = await transactionService.refundTransaction(id, reason, req.user!.id, isSuperAdmin);
       return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
-      return res.status(400).json({ success: false, message: error.message });
+      const status = error.message?.startsWith('Access denied') ? 403 : 400;
+      return res.status(status).json({ success: false, message: error.message });
     }
   }
 
@@ -160,9 +181,17 @@ export class TransactionController {
         });
       }
 
-      // Fallback for Static QR Flow (look up machine by machine_id or qr_data if transaction not pre-created)
+      // Fallback for Dynamic QR (CS_<machineDbId>_<ts>) or Static QR Flow (look up machine by machine_id / qr_data)
       let machineRecord = existingTx?.machine || null;
-      if (!existingTx && qrId) {
+      if (!existingTx && transactionId) {
+        const dynamicMatch = /^CS_(\d+)_\d+$/.exec(String(transactionId));
+        if (dynamicMatch) {
+          machineRecord = await prisma.machine.findFirst({
+            where: { id: Number(dynamicMatch[1]), deleted_at: null },
+          });
+        }
+      }
+      if (!existingTx && !machineRecord && qrId) {
         machineRecord = await prisma.machine.findFirst({
           where: {
             OR: [
@@ -288,9 +317,12 @@ export class TransactionController {
         });
       }
 
-      // 8. Handle Static QR Transaction Creation if needed
+      // 8. Handle Dynamic QR / Static QR Transaction Creation on verified payment
       if (!existingTx && machineRecord) {
-        transactionId = `CS_${machineRecord.machine_id}_${Date.now()}`;
+        const isDynamicRef = /^CS_\d+_\d+$/.test(String(transactionId || ''));
+        if (!isDynamicRef) {
+          transactionId = `CS_${machineRecord.machine_id}_${Date.now()}`;
+        }
         existingTx = await prisma.machineTransaction.create({
           data: {
             transaction_id: transactionId,
@@ -298,13 +330,13 @@ export class TransactionController {
             vendor_id: machineRecord.vendor_id || 'TRANSZIO2025',
             amount: amountRupees,
             payment_type: 'UPI',
-            payment_category: 155, // Static QR
+            payment_category: isDynamicRef ? 156 : 155,
             status: 'PENDING',
             utr_no: utrNo,
             payment_gateway_id: paymentGatewayRef,
           },
         });
-        console.log(`✅ [PAYMENT WEBHOOK] Created Static QR transaction ${transactionId} for machine ${machineRecord.machine_id}`);
+        console.log(`✅ [PAYMENT WEBHOOK] Created ${isDynamicRef ? 'Dynamic' : 'Static'} QR transaction ${transactionId} for machine ${machineRecord.machine_id}`);
       }
 
       if (!transactionId) {

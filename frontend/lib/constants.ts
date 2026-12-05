@@ -92,3 +92,30 @@ export const SESSION_STORAGE_KEYS = {
 
 export const SESSION_CHANNEL_NAME = 'caresago_session_channel';
 export const AUTH_COOKIE_NAME = 'caresago_auth_token';
+
+export const DEFAULT_HEARTBEAT_SECONDS = 60;
+export const HEARTBEAT_GRACE_SECONDS = 10;
+
+/**
+ * Dynamic machine online threshold based on General Config heartbeat_time:
+ * (heartbeat_time + 10) seconds in milliseconds.
+ * Example: 30s heartbeat -> 40s online window.
+ */
+export function getHeartbeatTimeoutMs(heartbeatTimeSeconds?: number | null): number {
+  const hbSeconds =
+    heartbeatTimeSeconds !== undefined && heartbeatTimeSeconds !== null && heartbeatTimeSeconds > 0
+      ? heartbeatTimeSeconds
+      : DEFAULT_HEARTBEAT_SECONDS;
+  return (hbSeconds + HEARTBEAT_GRACE_SECONDS) * 1000;
+}
+
+export function isMachineHeartbeatLive(
+  lastHeartbeat?: string | Date | null,
+  status?: string | null,
+  heartbeatTimeSeconds?: number | null,
+  nowMs: number = Date.now()
+): boolean {
+  if (status === 'INACTIVE' || status === 'DISABLED' || status === 'OFFLINE') return false;
+  if (!lastHeartbeat) return false;
+  return nowMs - new Date(lastHeartbeat).getTime() < getHeartbeatTimeoutMs(heartbeatTimeSeconds);
+}

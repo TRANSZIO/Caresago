@@ -59,8 +59,17 @@ function ProductsContent() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Delete Confirm Modal State
   const [deleteConfirmModal, setDeleteConfirmModal] = useState<{
@@ -92,12 +101,12 @@ function ProductsContent() {
   }, [searchParams]);
 
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ['products', { page, pageSize, search, categoryFilter, statusFilter }],
+    queryKey: ['products', { page, pageSize, search: debouncedSearch, categoryFilter, statusFilter }],
     queryFn: () =>
       vendingService.listProducts({
         page,
         limit: pageSize,
-        search: search || undefined,
+        search: debouncedSearch.trim() || undefined,
         category: categoryFilter || undefined,
         status: (statusFilter as 'ACTIVE' | 'INACTIVE') || undefined,
       }),

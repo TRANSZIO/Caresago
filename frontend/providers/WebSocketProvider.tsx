@@ -32,8 +32,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
     // Track connection state
     const unsubscribeStatus = wsClient.subscribe((payload) => {
-      if (payload.event === ('CONNECTED' as unknown)) {
+      if ((payload as any).event === 'CONNECTED') {
         setIsConnected(true);
+      } else if ((payload as any).event === 'DISCONNECTED') {
+        setIsConnected(false);
       }
     });
 

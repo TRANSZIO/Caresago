@@ -7,6 +7,7 @@ import { redis } from './config/redis';
 import { eventPublisher } from './realtime/event-publisher';
 import { setupWebSocket } from './realtime/websocket';
 import { mqttService } from './mqtt/mqttClient';
+import { startHeartbeatWatchdog, stopHeartbeatWatchdog } from './mqtt/mqttHandlers';
 
 async function bootstrap() {
   console.log('--- CareSago Vending Management Platform API ---');
@@ -23,8 +24,9 @@ async function bootstrap() {
   // 4. Initialize Realtime Event Publisher
   await eventPublisher.init();
 
-  // 5. Connect to MQTT IoT Broker
+  // 5. Connect to MQTT IoT Broker & Start Heartbeat Watchdog
   mqttService.connect();
+  startHeartbeatWatchdog(5000);
 
   // 6. Create Express App & HTTP Server
   const app = createApp();
@@ -44,6 +46,7 @@ async function bootstrap() {
   const shutdown = async () => {
     console.log('\n[Server] Gracefully shutting down...');
     server.close(async () => {
+      stopHeartbeatWatchdog();
       mqttService.disconnect();
       await prisma.$disconnect();
       console.log('[Server] Shutdown complete.');

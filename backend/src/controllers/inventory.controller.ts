@@ -13,11 +13,31 @@ export class InventoryController {
     }
   }
 
+  static async createSpring(req: AuthenticatedRequest, res: Response) {
+    try {
+      const machineId = parseInt(req.params.machineId as string, 10);
+      const created = await inventoryService.createSpring(machineId, req.body, req.user!.id);
+      return res.status(201).json({ success: true, data: created });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
   static async updateSpring(req: AuthenticatedRequest, res: Response) {
     try {
       const springId = parseInt(req.params.springId as string, 10);
       const updated = await inventoryService.updateSpring(springId, req.body, req.user!.id);
       return res.status(200).json({ success: true, data: updated });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async deleteSpring(req: AuthenticatedRequest, res: Response) {
+    try {
+      const springId = parseInt(req.params.springId as string, 10);
+      const result = await inventoryService.deleteSpring(springId, req.user!.id);
+      return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });
     }

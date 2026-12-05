@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { AppLayout } from '../../components/layout/AppLayout';
@@ -23,54 +23,21 @@ import {
 } from 'lucide-react';
 import { SpiralIcon } from '../../components/common/SpiralIcon';
 
-const SAMPLE_ERRORS: MachineErrorItem[] = [
-  {
-    id: 1,
-    machine_id: 1,
-    vendor_id: 'TRANSZIO2025',
-    is_read: false,
-    machine: { id: 1, machine_id: 'VND-TN-CHE-001', machine_name: 'Main Lobby Dispenser' },
-    error_code: '103',
-    error_info: 'Motor Error: Spiral rotation resistance exceeded threshold on Spiral #4',
-    spring_number: 4,
-    status: 'ACTIVE',
-    created_at: new Date(Date.now() - 1000 * 60 * 42).toISOString(),
-    resolved_at: null,
-  },
-  {
-    id: 2,
-    machine_id: 2,
-    vendor_id: 'TRANSZIO2025',
-    is_read: false,
-    machine: { id: 2, machine_id: 'VND-TN-CHE-002', machine_name: 'Cafeteria Wing Dispenser' },
-    error_code: '105',
-    error_info: 'No Stock: Spiral inventory reached 0 items',
-    spring_number: 2,
-    status: 'ACTIVE',
-    created_at: new Date(Date.now() - 1000 * 60 * 110).toISOString(),
-    resolved_at: null,
-  },
-  {
-    id: 3,
-    machine_id: 1,
-    vendor_id: 'TRANSZIO2025',
-    is_read: true,
-    machine: { id: 1, machine_id: 'VND-TN-CHE-001', machine_name: 'Main Lobby Dispenser' },
-    error_code: '104',
-    error_info: 'Drop Sensor Warning: Dispense beam not broken within 8 seconds',
-    spring_number: 3,
-    status: 'RESOLVED',
-    created_at: new Date(Date.now() - 1000 * 60 * 360).toISOString(),
-    resolved_at: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
-  },
-];
-
 export default function ErrorsPage() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [machineIdFilter, setMachineIdFilter] = useState<number | ''>('');
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Resolve Modal State
   const [resolvingError, setResolvingError] = useState<MachineErrorItem | null>(null);
@@ -84,13 +51,14 @@ export default function ErrorsPage() {
 
   // Fetch errors
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ['machine-errors', { page, machineIdFilter, statusFilter }],
+    queryKey: ['machine-errors', { page, machineIdFilter, statusFilter, debouncedSearch }],
     queryFn: () =>
       vendingService.listErrors({
         page,
         limit: 15,
         machineId: machineIdFilter === '' ? undefined : Number(machineIdFilter),
         status: statusFilter || undefined,
+        search: debouncedSearch.trim() || undefined,
       }),
   });
 
@@ -98,6 +66,7 @@ export default function ErrorsPage() {
     mutationFn: (id: number) => vendingService.resolveError(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['machine-errors'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-errors'] });
       setResolvingError(null);
       showNotice('Alarm resolved and cleared from machine telemetry.');
     },
@@ -129,19 +98,7 @@ export default function ErrorsPage() {
     );
   };
 
-  const rawList = data?.items && data.items.length > 0 ? data.items : SAMPLE_ERRORS;
-  const isUsingSample = !data?.items || data.items.length === 0;
-
-  const filteredItems = rawList.filter((err) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      err.error_code?.toLowerCase().includes(q) ||
-      err.error_info?.toLowerCase().includes(q) ||
-      err.machine?.machine_name?.toLowerCase().includes(q) ||
-      err.machine?.machine_id?.toLowerCase().includes(q)
-    );
-  });
+  const filteredItems = data?.items || [];
 
   return (
     <AppLayout>
@@ -258,15 +215,6 @@ export default function ErrorsPage() {
               </div>
             ) : (
               <>
-                {isUsingSample && (
-                  <div className="p-2.5 px-4 bg-amber-500/10 border-b border-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-medium flex items-center justify-between">
-                    <span className="flex items-center gap-2">
-                      <Info className="h-3.5 w-3.5" />
-                      Sample machine alarms and warnings shown. Live telemetry issues will stream here automatically.
-                    </span>
-                    <span className="font-mono text-[10px] bg-amber-500/20 px-2 py-0.5 rounded font-bold">Template View</span>
-                  </div>
-                )}
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">

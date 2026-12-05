@@ -77,8 +77,11 @@ export const vendingService = {
     return res.data.data;
   },
 
-  async updateStaticQr(id: number): Promise<{ success: boolean; qr_url: string; message: string }> {
-    const res = await apiClient.post(`/machines/${id}/update-static-qr`);
+  async updateStaticQr(
+    id: number,
+    payload?: { static_qr_url?: string; upi_category?: number; payment_detail_id?: number | null }
+  ): Promise<{ success: boolean; qr_url: string; message: string }> {
+    const res = await apiClient.post(`/machines/${id}/update-static-qr`, payload || {});
     return res.data.data;
   },
 
@@ -147,8 +150,21 @@ export const vendingService = {
     return res.data.data;
   },
 
+  async createSpring(
+    machineId: number,
+    payload: Partial<MachineSpringItem>
+  ): Promise<MachineSpringItem> {
+    const res = await apiClient.post(`/inventory/machines/${machineId}/springs`, payload);
+    return res.data.data;
+  },
+
   async updateSpring(springId: number, payload: Partial<MachineSpringItem>): Promise<MachineSpringItem> {
     const res = await apiClient.put(`/inventory/springs/${springId}`, payload);
+    return res.data.data;
+  },
+
+  async deleteSpring(springId: number): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.delete(`/inventory/springs/${springId}`);
     return res.data.data;
   },
 
@@ -167,10 +183,18 @@ export const vendingService = {
     page?: number;
     limit?: number;
     machineId?: number;
+    machineIds?: string;
     status?: string;
+    statuses?: string;
+    paymentTypes?: string;
+    search?: string;
     startDate?: string;
     endDate?: string;
-  }): Promise<{ items: TransactionItem[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> {
+  }): Promise<{
+    items: TransactionItem[];
+    summary?: { totalRevenue: number; successCount: number };
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+  }> {
     const res = await apiClient.get('/transactions', { params });
     return res.data.data;
   },
@@ -186,6 +210,7 @@ export const vendingService = {
     limit?: number;
     machineId?: number;
     status?: string;
+    search?: string;
   }): Promise<{ items: MachineErrorItem[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> {
     const res = await apiClient.get('/machine-errors', { params });
     return res.data.data;

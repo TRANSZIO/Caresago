@@ -324,50 +324,60 @@ export class UserService {
     requesterUserId?: number;
     allowedUserIds?: number[];
   }) {
-    const where: any = {
-      deleted_at: null,
-      username: { not: 'superadmin' },
-      user_roles: {
-        none: {
-          role: {
-            role_code: 'SUPER_ADMIN',
+    const andConditions: any[] = [
+      { deleted_at: null },
+      { username: { not: 'superadmin' } },
+      {
+        user_roles: {
+          none: {
+            role: {
+              role_code: 'SUPER_ADMIN',
+            },
           },
         },
       },
-    };
+    ];
+
+    if (params.allowedUserIds && params.allowedUserIds.length > 0) {
+      andConditions.push({ id: { in: params.allowedUserIds } });
+    }
 
     if (params.parentId !== undefined) {
       if (params.parentId === 0) {
-        // Top-level / Root users: created by requester or without parent
         if (params.requesterUserId) {
-          where.OR = [
-            { created_by: params.requesterUserId },
-            { created_by: null },
-          ];
+          andConditions.push({
+            OR: [
+              { created_by: params.requesterUserId },
+              { created_by: null },
+            ],
+          });
         } else {
-          where.created_by = null;
+          andConditions.push({ created_by: null });
         }
       } else {
-        where.created_by = params.parentId;
+        andConditions.push({ created_by: params.parentId });
       }
     } else if (params.directOnly && params.requesterUserId) {
-      where.created_by = params.requesterUserId;
-    } else if (params.allowedUserIds && params.allowedUserIds.length > 0) {
-      where.id = { in: params.allowedUserIds };
+      andConditions.push({ created_by: params.requesterUserId });
     }
 
     if (params.status) {
-      where.status = params.status;
+      andConditions.push({ status: params.status });
     }
 
-    if (params.search) {
-      where.OR = [
-        { username: { contains: params.search } },
-        { email: { contains: params.search } },
-        { full_name: { contains: params.search } },
-        { employee_id: { contains: params.search } },
-      ];
+    if (params.search && params.search.trim()) {
+      const q = params.search.trim();
+      andConditions.push({
+        OR: [
+          { username: { contains: q } },
+          { email: { contains: q } },
+          { full_name: { contains: q } },
+          { employee_id: { contains: q } },
+        ],
+      });
     }
+
+    const where = { AND: andConditions };
 
     const [items, total] = await Promise.all([
       prisma.user.findMany({

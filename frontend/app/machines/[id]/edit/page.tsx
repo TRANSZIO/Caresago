@@ -10,7 +10,7 @@ import { vendingService } from '../../../../services/vending.service';
 import { userService } from '../../../../services/user.service';
 import { useAuth } from '../../../../providers/AuthProvider';
 import { usePermission } from '../../../../hooks/usePermission';
-import { PERMISSIONS } from '../../../../lib/constants';
+import { PERMISSIONS, isMachineHeartbeatLive } from '../../../../lib/constants';
 import { convertFileToWebPBase64 } from '../../../../lib/image-compress';
 import {
   Cpu,
@@ -53,6 +53,12 @@ export default function EditMachinePage() {
   const [assignedUserId, setAssignedUserId] = useState<number | ''>('');
   const [formError, setFormError] = useState('');
   const [formNotice, setFormNotice] = useState<string | null>(null);
+
+  const [currentTime, setCurrentTime] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(Date.now()), 2000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Image Upload State
   const [imageUrl, setImageUrl] = useState('');
@@ -577,49 +583,74 @@ export default function EditMachinePage() {
                   <span className="text-[10px] text-slate-400 font-mono">Dashboard View</span>
                 </div>
 
-                <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 shadow-inner flex flex-col items-center text-center">
-                  <div className="relative w-28 h-28 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden mb-3 shadow-sm">
-                    {imageUrl ? (
-                      <img
-                        src={imageUrl}
-                        alt="Preview"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Cpu className="h-12 w-12 text-slate-300 dark:text-slate-600" />
-                    )}
-                    <span className="absolute bottom-1.5 right-1.5 h-3 w-3 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900 animate-pulse" />
-                  </div>
+                {(() => {
+                  const isPreviewLive = isMachineHeartbeatLive(
+                    machine.last_heartbeat,
+                    status,
+                    machine.config?.heartbeat_time,
+                    currentTime
+                  );
+                  return (
+                    <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 shadow-inner flex flex-col items-center text-center">
+                      <div className="relative w-28 h-28 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden mb-3 shadow-sm">
+                        {imageUrl ? (
+                          <img
+                            src={imageUrl}
+                            alt="Preview"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Cpu className="h-12 w-12 text-slate-300 dark:text-slate-600" />
+                        )}
+                        <span
+                          className={`absolute bottom-1.5 right-1.5 h-3 w-3 rounded-full border-2 border-white dark:border-slate-900 ${
+                            isPreviewLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'
+                          }`}
+                          title={isPreviewLive ? 'Online' : 'Offline'}
+                        />
+                      </div>
 
-                  <span className="font-bold text-sm text-slate-900 dark:text-white truncate max-w-full">
-                    {machineName || 'Machine Friendly Name'}
-                  </span>
-
-                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap justify-center">
-                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
-                      {machine.machine_id}
-                    </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-medium capitalize">
-                      {modelType}
-                    </span>
-                  </div>
-
-                  {location && (
-                    <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 w-full flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">Location</span>
-                      <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-[150px]">
-                        {location}
+                      <span className="font-bold text-sm text-slate-900 dark:text-white truncate max-w-full">
+                        {machineName || 'Machine Friendly Name'}
                       </span>
-                    </div>
-                  )}
 
-                  <div className="mt-1 pt-1 w-full flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Status</span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                      {status}
-                    </span>
-                  </div>
-                </div>
+                      <div className="flex items-center gap-1.5 mt-1.5 flex-wrap justify-center">
+                        <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                          {machine.machine_id}
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-medium capitalize">
+                          {modelType}
+                        </span>
+                      </div>
+
+                      {location && (
+                        <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 w-full flex items-center justify-between text-[11px]">
+                          <span className="text-slate-400">Location</span>
+                          <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-[150px]">
+                            {location}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="mt-1 pt-1 w-full flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">Status</span>
+                        <span
+                          className={`font-bold ${
+                            isPreviewLive
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-500 dark:text-red-400'
+                          }`}
+                        >
+                          {status === 'INACTIVE' || status === 'DISABLED'
+                            ? status
+                            : isPreviewLive
+                              ? 'ONLINE'
+                              : 'OFFLINE'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>

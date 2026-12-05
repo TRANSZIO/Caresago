@@ -3,6 +3,7 @@ import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
 import { mqttService } from './mqttClient';
 import { refundService } from '../services/refund.service';
+import { isMachineHeartbeatOnline, getHeartbeatTimeoutMs } from '../utils/heartbeat';
 import {
   parseAndNormalizePacket,
   decodePacketRecursively,
@@ -19,6 +20,57 @@ export interface VendingPacket {
   topic_id?: string | number;
   machsts?: string | number;
   [key: string]: unknown;
+}
+
+export type MachineAckType = 'CONFIG_ACK' | 'INV_ACK';
+
+interface PendingAckWaiter {
+  resolve: (result: { ok: boolean; status?: unknown }) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const pendingAckWaiters = new Map<string, PendingAckWaiter>();
+
+/**
+ * Registers a promise waiting for the hardware board's MQTT ACK (e.g. 1503: 100).
+ * Always call BEFORE publishing the command to avoid ACK race conditions.
+ */
+export function waitForMachineAck(
+  machineId: string,
+  ackType: MachineAckType = 'CONFIG_ACK',
+  timeoutMs = 12000
+): Promise<{ ok: boolean; status?: unknown }> {
+  const key = `${machineId}:${ackType}`;
+  const existing = pendingAckWaiters.get(key);
+  if (existing) {
+    clearTimeout(existing.timer);
+    existing.resolve({ ok: false, status: 'SUPERSEDED' });
+    pendingAckWaiters.delete(key);
+  }
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingAckWaiters.delete(key);
+      resolve({ ok: false, status: 'TIMEOUT' });
+    }, timeoutMs);
+
+    pendingAckWaiters.set(key, { resolve, timer });
+  });
+}
+
+export function resolveMachineAck(
+  machineId: string,
+  ackType: MachineAckType,
+  ok: boolean,
+  status?: unknown
+) {
+  const key = `${machineId}:${ackType}`;
+  const waiter = pendingAckWaiters.get(key);
+  if (waiter) {
+    clearTimeout(waiter.timer);
+    pendingAckWaiters.delete(key);
+    waiter.resolve({ ok, status });
+  }
 }
 
 /**
@@ -93,11 +145,13 @@ async function processPacketForMachine(
         spring_support: 4,
         quantity_max: 60,
         auto_vend: true,
+        motor_feedback: true,
         drop_sensor: false,
         stock_visible: true,
         stock_check: true,
         error_auto: true,
         error_timeout: 1,
+        heartbeat_time: 60,
         admin_flag: 200,
         user_flag: 200,
         payment_options: {
@@ -256,6 +310,8 @@ async function handleConfigAckPacket(
 
   console.log(`📡 [MQTT] [Step 3] Configuration ACK received from ${machineId}: ${isSuccess ? 'SUCCESS (100)' : `FAILED (${statusVal})`}`);
 
+  resolveMachineAck(machineId, 'CONFIG_ACK', isSuccess, statusVal);
+
   eventPublisher.publish({
     event: REALTIME_EVENTS.MACHINE_CONFIG_SYNCED,
     entity: 'MACHINE',
@@ -280,6 +336,7 @@ async function handleInventoryTelemetry(
   // If this packet is an incoming Inventory ACK confirmation from machine
   if (packet['1509'] === 100 || packet['1509'] === '100') {
     console.log(`✅ [MQTT] Inventory ACK confirmed for machine ${machineId}: SUCCESS (100)`);
+    resolveMachineAck(machineId, 'INV_ACK', true, 100);
     return;
   }
 
@@ -293,20 +350,31 @@ async function handleInventoryTelemetry(
       const springNo = Number(item[0]);
       const stock = Number(item[1]);
 
-      await prisma.machineSpring.upsert({
+      // Spirals always start from 1; skip invalid/non-positive spiral numbers
+      if (!Number.isInteger(springNo) || springNo < 1 || isNaN(stock) || stock < 0) {
+        console.warn(`⚠️ [MQTT] Skipping invalid spiral number/stock in 1509 for ${machineId}:`, item);
+        continue;
+      }
+
+      // If board pushes a wrong/unconfigured spiral number, skip updating/creating it
+      const existingSpring = await prisma.machineSpring.findFirst({
         where: {
-          machine_id_spring_number: {
-            machine_id: machineDbId,
-            spring_number: springNo,
-          },
-        },
-        update: { current_stock: stock, status: stock > 0 ? 'READY' : 'EMPTY' },
-        create: {
           machine_id: machineDbId,
           spring_number: springNo,
-          capacity: Math.max(10, stock),
+        },
+      });
+
+      if (!existingSpring) {
+        console.warn(`⚠️ [MQTT] Skipping unknown spiral #${springNo} pushed by board ${machineId} (not configured on server)`);
+        continue;
+      }
+
+      // Load board-sent spiral stock into spiral capacity and current_stock
+      await prisma.machineSpring.update({
+        where: { id: existingSpring.id },
+        data: {
+          capacity: stock > 0 ? stock : existingSpring.capacity,
           current_stock: stock,
-          item_number: springNo,
           status: stock > 0 ? 'READY' : 'EMPTY',
         },
       });
@@ -357,10 +425,20 @@ async function handleErrorPacket(
 
   if (!hasFault) {
     console.log(`✅ [MQTT] Hardware Error Info (1504) for machine ${machineId}: All sensors/motors OK [${errorCodes.join(', ')}]`);
-    await prisma.machineError.updateMany({
+    const resolvedResult = await prisma.machineError.updateMany({
       where: { machine_id: machineDbId, status: 'ACTIVE' },
       data: { status: 'RESOLVED', resolved_at: new Date() },
     });
+    if (resolvedResult.count > 0) {
+      eventPublisher.publish({
+        event: REALTIME_EVENTS.MACHINE_ERROR_RESOLVED,
+        entity: 'MACHINE_ERROR',
+        entity_id: machineDbId,
+        version: 1,
+        timestamp: new Date().toISOString(),
+        data: { machineId, resolvedCount: resolvedResult.count },
+      });
+    }
     return;
   }
 
@@ -513,30 +591,28 @@ async function handleDynamicQrRequest(
   vendorId: string,
   packet: VendingPacket
 ) {
+  // Ignore ACK packets or echoed outgoing 1510 payloads
+  if (
+    packet['1510'] === 100 ||
+    packet['1510'] === '100' ||
+    Array.isArray(packet['1056']) ||
+    (typeof packet['1056'] === 'string' && packet['1056'].startsWith('upi://'))
+  ) {
+    return;
+  }
+
   const price = Number(packet.price || packet['1017'] || 5);
   const { merchantVpa, merchantName, upiCategory } = await getPaymentCredentialsForMachine(machineDbId);
   const upiCode = Number(packet.UPI || packet['1056'] || packet['1005'] || upiCategory || 156);
 
-  // Generate UPI transaction reference
-  const txnId = `CS${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  // Encode machineDbId in the UPI transaction reference so payment webhook can resolve it
+  // without inserting an unpaid PENDING transaction into machine_transactions prematurely.
+  const txnId = `CS_${machineDbId}_${Date.now()}`;
 
   // Build UPI deep-link URL
   const upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(
     merchantName
   )}&am=${price.toFixed(2)}&cu=INR&tr=${txnId}`;
-
-  // Create pending transaction in DB
-  await prisma.machineTransaction.create({
-    data: {
-      transaction_id: txnId,
-      machine_id: machineDbId,
-      vendor_id: vendorId,
-      payment_type: 'UPI',
-      payment_category: upiCode,
-      amount: price,
-      status: 'PENDING',
-    },
-  });
 
   // 157 (Dynamic M2 String/Color) & 158 (Static Color) are String type
   // 155 (Static Mono) & 156 (Dynamic M1 Hex/Mono) are Hex array type (number[])
@@ -667,29 +743,81 @@ async function handleDispenseFeedback(
   vendorId: string,
   packet: VendingPacket
 ) {
+  if (packet['1500'] === 100 || packet['1500'] === '100') {
+    console.log(`✅ [MQTT] Vending Feedback ACK (1500: 100) confirmed for machine ${machineId}`);
+    return;
+  }
+
   const data = (packet['1500'] && typeof packet['1500'] === 'object' ? packet['1500'] : packet) as Record<string, unknown>;
-  const txnId = String(packet['1006'] || data['1006'] || data.transzion_id || data.txn_id || data.transaction_id || packet.txn_id || '');
+  const txnId = String(packet['1006'] || data['1006'] || data.transzion_id || data.txn_id || data.transaction_id || packet.txn_id || '').trim();
   const rawStatus = packet['1008'] ?? data['1008'] ?? data.status ?? data['1010'] ?? packet['1500'] ?? '101';
   // Status: 100 = Success, 102 = Spring Ready / Dispensed Success
   const isSuccess = rawStatus === 100 || rawStatus === 102 || rawStatus === '100' || rawStatus === '102' || String(rawStatus).toLowerCase().includes('success');
 
-  // Update coil inventory in real time from 1013 array
+  // Update coil inventory in real time from 1013 array (skip invalid/unknown spirals)
   const springFeedbackList = (packet['1013'] || data['1013']) as Array<Record<string, unknown>> | undefined;
+  let dispensedSpringNo: number | undefined =
+    packet['1022'] !== undefined ? Number(packet['1022']) : data['1022'] !== undefined ? Number(data['1022']) : undefined;
+  let updatedAnySpring = false;
+
   if (Array.isArray(springFeedbackList)) {
     for (const item of springFeedbackList) {
       if (item['1022'] !== undefined && item['1009'] !== undefined) {
         const springNo = Number(item['1022']);
         const currentStock = Number(item['1009']);
-        await prisma.machineSpring.updateMany({
+        const oldStock = item['1010'] !== undefined ? Number(item['1010']) : currentStock;
+        const dispQty = item['1011'] !== undefined ? Number(item['1011']) : 0;
+
+        if (!Number.isInteger(springNo) || springNo < 1 || isNaN(currentStock) || currentStock < 0) {
+          console.warn(`⚠️ [MQTT] Skipping invalid spiral number/stock in 1013 for ${machineId}:`, item);
+          continue;
+        }
+
+        if (dispQty > 0 || oldStock > currentStock || dispensedSpringNo === undefined) {
+          dispensedSpringNo = springNo;
+        }
+
+        const res = await prisma.machineSpring.updateMany({
           where: { machine_id: machineDbId, spring_number: springNo },
           data: {
             current_stock: currentStock,
             status: currentStock > 0 ? 'READY' : 'EMPTY',
           },
         });
+        if (res.count > 0) updatedAnySpring = true;
       }
     }
   }
+
+  if (updatedAnySpring) {
+    eventPublisher.publish({
+      event: REALTIME_EVENTS.INVENTORY_UPDATED,
+      entity: 'INVENTORY',
+      entity_id: machineDbId,
+      version: 1,
+      timestamp: new Date().toISOString(),
+      data: { machineId, springNumber: dispensedSpringNo },
+    });
+  }
+
+  // Resolve product & item_number via MachineSpring (by spring_number or item_number)
+  const rawItemNo = packet['1014'] ?? data['1014'] ?? packet['1021'] ?? data['1021'];
+  const parsedItemNo = rawItemNo !== undefined && !isNaN(Number(rawItemNo)) ? Number(rawItemNo) : undefined;
+  const resolvedSpring = await prisma.machineSpring.findFirst({
+    where: {
+      machine_id: machineDbId,
+      ...(dispensedSpringNo && Number.isInteger(dispensedSpringNo) && dispensedSpringNo >= 1
+        ? { spring_number: dispensedSpringNo }
+        : parsedItemNo !== undefined
+          ? { item_number: parsedItemNo }
+          : { spring_number: 1 }),
+    },
+    select: {
+      spring_number: true,
+      item_number: true,
+      product_id: true,
+    },
+  });
 
   if (txnId) {
     if (isSuccess) {
@@ -703,6 +831,9 @@ async function handleDispenseFeedback(
           data: {
             status: 'SUCCESS',
             vending_status: 'DISPENSED',
+            ...(existing.spring_number ? {} : { spring_number: resolvedSpring?.spring_number ?? dispensedSpringNo ?? null }),
+            ...(existing.item_number ? {} : { item_number: resolvedSpring?.item_number ?? parsedItemNo ?? null }),
+            ...(existing.product_id ? {} : { product_id: resolvedSpring?.product_id ?? null }),
           },
         });
       } else {
@@ -717,6 +848,9 @@ async function handleDispenseFeedback(
             amount: orderVal,
             payment_type: method,
             payment_category: payCat,
+            spring_number: resolvedSpring?.spring_number ?? (dispensedSpringNo && dispensedSpringNo >= 1 ? dispensedSpringNo : null),
+            item_number: resolvedSpring?.item_number ?? parsedItemNo ?? null,
+            product_id: resolvedSpring?.product_id ?? null,
             vending_status: 'DISPENSED',
             status: 'SUCCESS',
             timestamp: new Date(),
@@ -748,15 +882,25 @@ async function handleDispenseFeedback(
       });
 
       // Automatically log active machine error
-      await prisma.machineError.create({
+      const errRecord = await prisma.machineError.create({
         data: {
           machine_id: machineDbId,
           vendor_id: existingTxn?.vendor_id || vendorId,
           topic_id: 'Vending feedback',
           error_code: String(rawStatus),
           error_info: `Auto-Refund triggered: Transaction ${txnId} failed to dispense items (${failureReason})`,
+          spring_number: resolvedSpring?.spring_number ?? (dispensedSpringNo && dispensedSpringNo >= 1 ? dispensedSpringNo : null),
           status: 'ACTIVE',
         },
+      });
+
+      eventPublisher.publish({
+        event: REALTIME_EVENTS.MACHINE_ERROR_OCCURRED,
+        entity: 'MACHINE_ERROR',
+        entity_id: errRecord.id,
+        version: 1,
+        timestamp: new Date().toISOString(),
+        data: errRecord,
       });
 
       console.warn(`🔄 [MQTT] [VENDSAGO AUTO-REFUND] Transaction ${txnId} dispense FAILED (${rawStatus}). Auto-refund initiated: INR ${refundAmount}`);
@@ -861,14 +1005,14 @@ export async function publishConfigModel2_General(
     prodType,
     cfg?.item_vend_select ?? 1,
     cfg?.spring_support ?? (machine.springs.length > 0 ? machine.springs.length : 4),
-    cfg?.auto_vend ? 152 : 153,
+    (cfg?.motor_feedback ?? cfg?.auto_vend ?? true) ? 152 : 153,
     cfg?.drop_sensor ? 152 : 153,
     cfg?.quantity_max ?? 60,
     cfg?.stock_visible ? 152 : 153,
     cfg?.stock_check ? 152 : 153,
     cfg?.error_auto ? 152 : 153,
     cfg?.error_timeout ?? 1,
-    60,
+    cfg?.heartbeat_time ?? 60,
   ];
 
   const payload = {
@@ -911,21 +1055,15 @@ export async function publishConfigModel3_Payment(
 
   const cfg = machine.config;
   const payOpts = (cfg?.payment_options as any) || {};
-  let paymentConf: number[];
-  if (payOpts.free_vend) {
-    paymentConf = [152, 153, 153, 153, 153];
-  } else if (payOpts.upi) {
-    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
-  } else if (payOpts.coin) {
-    paymentConf = [153, 153, 152, 153, 153];
-  } else if (payOpts.cash) {
-    paymentConf = [153, 153, 153, 152, 153];
-  } else if (payOpts.rfid) {
-    paymentConf = [153, 153, 153, 153, 152];
-  } else {
-    // Default single active channel is UPI
-    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
-  }
+  const paymentConf: number[] = payOpts.free_vend
+    ? [152, 153, 153, 153, 153]
+    : [
+        153,
+        payOpts.upi ? (Number(payOpts.upi_category) || 155) : 153,
+        payOpts.coin ? 152 : 153,
+        payOpts.cash ? 152 : 153,
+        payOpts.rfid ? 152 : 153,
+      ];
 
   const payload = {
     '1002': vendorId,
@@ -959,10 +1097,58 @@ export async function publishConfigModel3_Payment(
  *   }
  * }
  */
+export interface SingleSpringMqttPayload {
+  spring_number: number;
+  is_enabled: boolean;
+  current_stock: number;
+  item_number: number;
+  price: number | string;
+}
+
+/**
+ * Publishes ONLY ONE updated spiral's configuration (Model 4 / Tag 1024) as its own JSON message.
+ * Used when saving/creating/refilling/deleting a single spiral so the entire spring array is NOT sent.
+ */
+export async function publishSingleSpringConfig(
+  machineDbId: number,
+  machineId: string,
+  vendorId: string,
+  spring: SingleSpringMqttPayload
+) {
+  const machine = await prisma.machine.findUnique({
+    where: { id: machineDbId },
+    select: { machine_type: true },
+  });
+  if (!machine) return;
+
+  const payload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': machine.machine_type || 'VNDUPI',
+    '1003': '1503',
+    '1503': {
+      '1024': [
+        [
+          spring.spring_number,
+          spring.is_enabled ? 152 : 153,
+          spring.current_stock ?? 0,
+          spring.item_number ?? spring.spring_number,
+          Number(spring.price) || 5,
+        ],
+      ],
+    },
+  };
+
+  const pubTopic = `caresago/vmcsub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(payload));
+  console.log(`📤 [MQTT] [Model 4] Published Single Spiral #${spring.spring_number} Config (1024) to ${pubTopic}`);
+}
+
 export async function publishConfigModel4_Springs(
   machineDbId: number,
   machineId: string,
-  vendorId: string
+  vendorId: string,
+  springsOverride?: SingleSpringMqttPayload[]
 ) {
   const machine = await prisma.machine.findUnique({
     where: { id: machineDbId },
@@ -970,8 +1156,12 @@ export async function publishConfigModel4_Springs(
   });
   if (!machine) return;
 
-  const springConf = machine.springs.length > 0
-    ? machine.springs.map((s) => [
+  const sourceSprings = (springsOverride ?? machine.springs).filter(
+    (s) => s.spring_number >= 1
+  );
+
+  const springConf = sourceSprings.length > 0
+    ? sourceSprings.map((s) => [
         s.spring_number,
         s.is_enabled ? 152 : 153,
         s.current_stock ?? 5,
@@ -997,7 +1187,7 @@ export async function publishConfigModel4_Springs(
 
   const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(payload));
-  console.log(`📤 [MQTT] [Model 4] Published Springs Config (1024) to ${pubTopic}`);
+  console.log(`📤 [MQTT] [Model 4] Published All Springs Config (1024) to ${pubTopic}`);
 }
 
 /**
@@ -1044,35 +1234,30 @@ export async function publishMachineConfiguration(
     prodType,
     cfg?.item_vend_select ?? 1,
     cfg?.spring_support ?? (machine.springs.length > 0 ? machine.springs.length : 4),
-    cfg?.auto_vend ? 152 : 153,
+    (cfg?.motor_feedback ?? cfg?.auto_vend ?? true) ? 152 : 153,
     cfg?.drop_sensor ? 152 : 153,
     cfg?.quantity_max ?? 60,
     cfg?.stock_visible ? 152 : 153,
     cfg?.stock_check ? 152 : 153,
     cfg?.error_auto ? 152 : 153,
     cfg?.error_timeout ?? 1,
-    60,
+    cfg?.heartbeat_time ?? 60,
   ];
 
   const payOpts = (cfg?.payment_options as any) || {};
-  let paymentConf: number[];
-  if (payOpts.free_vend) {
-    paymentConf = [152, 153, 153, 153, 153];
-  } else if (payOpts.upi) {
-    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
-  } else if (payOpts.coin) {
-    paymentConf = [153, 153, 152, 153, 153];
-  } else if (payOpts.cash) {
-    paymentConf = [153, 153, 153, 152, 153];
-  } else if (payOpts.rfid) {
-    paymentConf = [153, 153, 153, 153, 152];
-  } else {
-    // Default single active channel is UPI
-    paymentConf = [153, Number(payOpts.upi_category) || 155, 153, 153, 153];
-  }
+  const paymentConf: number[] = payOpts.free_vend
+    ? [152, 153, 153, 153, 153]
+    : [
+        153,
+        payOpts.upi ? (Number(payOpts.upi_category) || 155) : 153,
+        payOpts.coin ? 152 : 153,
+        payOpts.cash ? 152 : 153,
+        payOpts.rfid ? 152 : 153,
+      ];
 
-  const springConf = machine.springs.length > 0
-    ? machine.springs.map((s) => [
+  const validSprings = machine.springs.filter((s) => s.spring_number >= 1);
+  const springConf = validSprings.length > 0
+    ? validSprings.map((s) => [
         s.spring_number,
         s.is_enabled ? 152 : 153,
         s.current_stock ?? 5,
@@ -1153,4 +1338,62 @@ export async function publishDispenseCommand(
   const pubTopic = `caresago/vmcsub/${machineId}`;
   await mqttService.publish(pubTopic, JSON.stringify(dispensePayload));
   console.log(`📤 [MQTT] Dispense request (1500) published to ${pubTopic} for transaction: ${transactionId}`);
+}
+
+let heartbeatWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Periodically checks ONLINE machines against their configured (heartbeat_time + 10s) timeout.
+ * Marks stale machines OFFLINE in DB and broadcasts MACHINE_STATUS_CHANGED in real time.
+ */
+export function startHeartbeatWatchdog(checkIntervalMs = 5000) {
+  if (heartbeatWatchdogTimer) return;
+
+  heartbeatWatchdogTimer = setInterval(async () => {
+    try {
+      const onlineMachines = await prisma.machine.findMany({
+        where: { deleted_at: null, status: 'ONLINE' },
+        select: {
+          id: true,
+          machine_id: true,
+          status: true,
+          last_heartbeat: true,
+          config: { select: { heartbeat_time: true } },
+        },
+      });
+
+      const nowMs = Date.now();
+      for (const m of onlineMachines) {
+        if (!isMachineHeartbeatOnline(m, nowMs)) {
+          const timeoutSec = Math.round(getHeartbeatTimeoutMs(m.config?.heartbeat_time) / 1000);
+          await prisma.machine.update({
+            where: { id: m.id },
+            data: { status: 'OFFLINE' },
+          });
+          await prisma.machineHeartbeat.updateMany({
+            where: { machine_id: m.id },
+            data: { live_status: 'OFFLINE' },
+          });
+          eventPublisher.publish({
+            event: REALTIME_EVENTS.MACHINE_STATUS_CHANGED,
+            entity: 'MACHINE',
+            entity_id: m.id,
+            version: 1,
+            timestamp: new Date().toISOString(),
+            data: { machineId: m.machine_id, status: 'OFFLINE', reason: `No heartbeat within ${timeoutSec}s` },
+          });
+          console.log(`⏱️ [Heartbeat Watchdog] Machine ${m.machine_id} marked OFFLINE (exceeded ${timeoutSec}s window).`);
+        }
+      }
+    } catch (err: any) {
+      console.warn('[Heartbeat Watchdog] Check error:', err?.message || err);
+    }
+  }, checkIntervalMs);
+}
+
+export function stopHeartbeatWatchdog() {
+  if (heartbeatWatchdogTimer) {
+    clearInterval(heartbeatWatchdogTimer);
+    heartbeatWatchdogTimer = null;
+  }
 }

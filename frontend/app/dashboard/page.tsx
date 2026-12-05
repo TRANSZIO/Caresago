@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { useAuth } from '../../providers/AuthProvider';
 import { vendingService } from '../../services/vending.service';
+import { isMachineHeartbeatLive } from '../../lib/constants';
 import { SpiralIcon } from '../../components/common/SpiralIcon';
 import {
   Cpu,
@@ -31,20 +32,20 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const [currentTime, setCurrentTime] = useState(Date.now());
 
-  // Heartbeat ticker
+  // Heartbeat ticker (2s resolution so dynamic timeouts e.g. 30s -> 40s flip cleanly)
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(Date.now()), 5000);
+    const timer = setInterval(() => setCurrentTime(Date.now()), 2000);
     return () => clearInterval(timer);
   }, []);
 
-  // Fetch Machines Summary
+  // Fetch Machines Summary (up to 100 for accurate online/offline totals)
   const {
     data: machinesData,
     isLoading: isLoadingMachines,
     refetch: refetchMachines,
   } = useQuery({
     queryKey: ['dashboard-machines'],
-    queryFn: () => vendingService.listMachines({ limit: 10 }),
+    queryFn: () => vendingService.listMachines({ limit: 100 }),
   });
 
   // Fetch Transactions Summary
@@ -54,13 +55,13 @@ export default function DashboardPage() {
     refetch: refetchTxns,
   } = useQuery({
     queryKey: ['dashboard-transactions'],
-    queryFn: () => vendingService.listTransactions({ limit: 8 }),
+    queryFn: () => vendingService.listTransactions({ limit: 15 }),
   });
 
-  // Fetch Errors Summary
+  // Fetch Active Errors Summary only
   const { data: errorsData, refetch: refetchErrors } = useQuery({
     queryKey: ['dashboard-errors'],
-    queryFn: () => vendingService.listErrors({ limit: 5 }),
+    queryFn: () => vendingService.listErrors({ limit: 5, status: 'ACTIVE' }),
   });
 
   const handleRefreshAll = () => {
@@ -69,26 +70,34 @@ export default function DashboardPage() {
     refetchErrors();
   };
 
-  const isMachineLive = (lastHeartbeat?: string | null, status?: string) => {
-    if (status === 'INACTIVE' || status === 'DISABLED') return false;
-    if (!lastHeartbeat) return false;
-    return currentTime - new Date(lastHeartbeat).getTime() < 120000;
-  };
+  const isMachineLive = (
+    lastHeartbeat?: string | null,
+    status?: string,
+    heartbeatTimeSeconds?: number | null
+  ) => isMachineHeartbeatLive(lastHeartbeat, status, heartbeatTimeSeconds, currentTime);
 
   const machines = machinesData?.items || [];
   const transactions = transactionsData?.items || [];
-  const errors = errorsData?.items || [];
+  const activeErrors = (errorsData?.items || []).filter((e) => e.status === 'ACTIVE');
+  const activeAlertsCount =
+    errorsData?.pagination?.total !== undefined ? errorsData.pagination.total : activeErrors.length;
 
   // Metrics calculations
   const totalMachines = machinesData?.pagination?.total ?? machines.length;
-  const onlineMachinesCount = machines.filter((m) => isMachineLive(m.last_heartbeat, m.status)).length;
+  const onlineMachinesCount = machines.filter((m) =>
+    isMachineLive(m.last_heartbeat, m.status, m.config?.heartbeat_time)
+  ).length;
   const offlineMachinesCount = totalMachines > 0 ? Math.max(0, totalMachines - onlineMachinesCount) : 0;
 
-  const totalSalesAmount = transactions.reduce((acc, t) => {
-    return t.status === 'SUCCESS' ? acc + Number(t.amount || 0) : acc;
-  }, 0);
+  const totalSalesAmount =
+    transactionsData?.summary?.totalRevenue ??
+    transactions.reduce((acc, t) => {
+      return t.status === 'SUCCESS' ? acc + Number(t.amount || 0) : acc;
+    }, 0);
 
-  const successfulTxnsCount = transactions.filter((t) => t.status === 'SUCCESS').length;
+  const successfulTxnsCount =
+    transactionsData?.summary?.successCount ??
+    transactions.filter((t) => t.status === 'SUCCESS').length;
 
   return (
     <AppLayout>
@@ -218,13 +227,13 @@ export default function DashboardPage() {
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-black text-slate-900 dark:text-white">
-                {errors.length}
+                {activeAlertsCount}
               </span>
               <span className="text-xs text-slate-400 font-medium">active alerts</span>
             </div>
             <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
-              <span className={errors.length === 0 ? 'text-emerald-500 font-bold' : 'text-amber-500 font-bold'}>
-                {errors.length === 0 ? 'All Machines Healthy' : 'Action Required'}
+              <span className={activeAlertsCount === 0 ? 'text-emerald-500 font-bold' : 'text-amber-500 font-bold'}>
+                {activeAlertsCount === 0 ? 'All Machines Healthy' : 'Action Required'}
               </span>
               <Link href="/errors" className="text-red-600 dark:text-red-400 font-bold hover:underline">
                 View Alerts
@@ -295,7 +304,11 @@ export default function DashboardPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {machines.slice(0, 5).map((m) => {
-                        const isOnline = isMachineLive(m.last_heartbeat, m.status);
+                        const isOnline = isMachineLive(
+                          m.last_heartbeat,
+                          m.status,
+                          m.config?.heartbeat_time
+                        );
                         const totalCap = m.springs?.reduce((a, s) => a + (s.capacity || 0), 0) || 0;
                         const currStock = m.springs?.reduce((a, s) => a + (s.current_stock || 0), 0) || 0;
                         const pct = totalCap > 0 ? Math.round((currStock / totalCap) * 100) : 0;
@@ -481,10 +494,29 @@ export default function DashboardPage() {
                     >
                       <div className="min-w-0">
                         <span className="font-bold text-slate-900 dark:text-white block truncate">
-                          {t.product?.name || 'Standard Item'}
+                          {t.product?.name ||
+                            (t.item_number
+                              ? `Item #${t.item_number}`
+                              : t.spring_number
+                                ? `Spiral #${t.spring_number}`
+                                : 'Standard Item')}
                         </span>
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono mt-0.5">
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono mt-0.5 flex-wrap">
                           <span>{t.machine?.machine_id || 'Machine'}</span>
+                          {t.product?.product_code && (
+                            <>
+                              <span>•</span>
+                              <span className="text-teal-500 font-bold">{t.product.product_code}</span>
+                            </>
+                          )}
+                          {(t.spring_number || t.item_number) && (
+                            <>
+                              <span>•</span>
+                              <span>
+                                {t.spring_number ? `S#${t.spring_number}` : `I#${t.item_number}`}
+                              </span>
+                            </>
+                          )}
                           <span>•</span>
                           <span className="uppercase">{t.payment_type || 'UPI'}</span>
                         </div>

@@ -121,20 +121,26 @@ export async function initializeDatabase(): Promise<void> {
     }
   }
 
-  // 3. Synchronize tables using Prisma CLI if tables are missing
-  if (tablesNeedSync) {
-    console.log('[DatabaseInitializer] Pushing Prisma schema to database to generate tables...');
-    try {
-      execSync('npx prisma db push --skip-generate --accept-data-loss', {
-        cwd: path.resolve(__dirname, '../../'),
-        stdio: 'inherit',
-        env: process.env,
-      });
-      console.log('[DatabaseInitializer] Prisma tables created successfully.');
-    } catch (err) {
-      console.error('[DatabaseInitializer] Failed to push Prisma schema:', err);
-      throw err;
-    }
+  // 3. Always synchronize Prisma schema changes (tables & new/updated columns) safely without data loss
+  console.log(
+    tablesNeedSync
+      ? '[DatabaseInitializer] Pushing Prisma schema to create initial tables...'
+      : '[DatabaseInitializer] Checking and syncing Prisma schema updates to database...'
+  );
+  try {
+    const pushCmd = tablesNeedSync
+      ? 'npx --no-install prisma db push --skip-generate --accept-data-loss'
+      : 'npx --no-install prisma db push --skip-generate';
+
+    execSync(pushCmd, {
+      cwd: path.resolve(__dirname, '../../'),
+      stdio: 'inherit',
+      env: process.env,
+    });
+    console.log('[DatabaseInitializer] Database schema is in sync with Prisma.');
+  } catch (err) {
+    console.error('[DatabaseInitializer] Failed to synchronize Prisma schema:', err);
+    throw err;
   }
 
   // 4. Run Core Master Seed (permissions, SUPER_ADMIN role with full access, Super Admin user from .env)

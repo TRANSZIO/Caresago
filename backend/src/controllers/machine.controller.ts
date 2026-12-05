@@ -170,7 +170,12 @@ export class MachineController {
   static async updateStaticQr(req: AuthenticatedRequest, res: Response) {
     try {
       const id = parseInt(req.params.id as string, 10);
-      const result = await machineService.updateStaticQr(id, req.user!.id);
+      const { static_qr_url, upi_category, payment_detail_id } = req.body || {};
+      const result = await machineService.updateStaticQr(id, req.user!.id, {
+        ...(static_qr_url !== undefined ? { static_qr_url } : {}),
+        ...(upi_category !== undefined ? { upi_category: Number(upi_category) } : {}),
+        ...(payment_detail_id !== undefined ? { payment_detail_id } : {}),
+      });
       return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });

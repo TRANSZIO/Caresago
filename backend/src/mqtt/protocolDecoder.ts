@@ -42,7 +42,7 @@ export const PROTOCOL_KEYS: Record<string, string> = {
   '1034': 'daily_limit_rfid',
   '1035': 'monthly_limit_rfid',
   '1036': 'validity_rfid',
-  '1037': 'auto_vend',
+  '1037': 'motor_feedback_check',
   '1038': 'stock_check',
   '1039': 'stock_visible',
   '1040': 'machcnf',
@@ -284,20 +284,36 @@ export function parseAndNormalizePacket(topic: string, rawJson: Record<string, u
     packetType = 'ERROR';
     summary = `Machine ${machineId} hardware fault or sensor alarm detected.`;
   }
-  // 6. Dynamic QR Request (1510: MCN_CONFIG)
+  // 6. Payment QR ACK (1510: 100) or General Board Acknowledgement (TP008 / 1008)
   else if (
-    rawJson['Topic sub id'] === 'MCN_CONFIG' ||
-    rawJson['1003'] === 'MCN_CONFIG' ||
-    rawJson['1003'] === 1510 ||
-    rawJson['1003'] === '1510' ||
-    rawJson['1510'] ||
-    rawJson.price ||
-    rawJson['1017']
+    rawJson['1510'] === 100 ||
+    rawJson['1510'] === '100' ||
+    rawJson['1003'] === 'TP008' ||
+    rawJson['1003'] === '1008' ||
+    rawJson['1003'] === 1008 ||
+    rawJson['CF004'] === 'TP008' ||
+    rawJson['TP008'] !== undefined ||
+    rawJson.Acknowledgement !== undefined
+  ) {
+    packetType = 'ACKNOWLEDGEMENT';
+    summary = `Machine ${machineId} board acknowledgement received.`;
+  }
+  // 7. Dynamic QR Request (1510: MCN_CONFIG) - ignore echoed server QR responses containing 1056 upi:// or byte array
+  else if (
+    (rawJson['Topic sub id'] === 'MCN_CONFIG' ||
+      rawJson['1003'] === 'MCN_CONFIG' ||
+      rawJson['1003'] === 1510 ||
+      rawJson['1003'] === '1510' ||
+      (rawJson['1510'] && typeof rawJson['1510'] === 'object') ||
+      rawJson.price !== undefined ||
+      rawJson['1017'] !== undefined) &&
+    !Array.isArray(rawJson['1056']) &&
+    !(typeof rawJson['1056'] === 'string' && rawJson['1056'].startsWith('upi://'))
   ) {
     packetType = 'QR_REQUEST';
     summary = `Machine ${machineId} requested dynamic UPI QR code for vend.`;
   }
-  // 7. Dispense / Vending Feedback (1500)
+  // 8. Dispense / Vending Feedback (1500)
   else if (
     rawJson['Topic sub id'] === 'Vending feedback' ||
     rawJson['1003'] === 1500 ||
@@ -309,7 +325,7 @@ export function parseAndNormalizePacket(topic: string, rawJson: Record<string, u
     packetType = 'VENDING_FEEDBACK';
     summary = `Machine ${machineId} dispense feedback reported.`;
   }
-  // 8. Vending Status Update (1501)
+  // 9. Vending Status Update (1501)
   else if (
     rawJson['Topic sub id'] === 'Vending status update' ||
     rawJson['1003'] === 1501 ||
@@ -319,7 +335,7 @@ export function parseAndNormalizePacket(topic: string, rawJson: Record<string, u
     packetType = 'VENDING_STATUS_UPDATE';
     summary = `Machine ${machineId} vending status progress update.`;
   }
-  // 9. Admin/User Flag Set (1505)
+  // 10. Admin/User Flag Set (1505)
   else if (
     rawJson['Topic sub id'] === 'admin/user flag only set' ||
     rawJson['1003'] === 1505 ||
@@ -329,7 +345,7 @@ export function parseAndNormalizePacket(topic: string, rawJson: Record<string, u
     packetType = 'FLAG_UPDATE';
     summary = `Machine ${machineId} admin/user flag update received.`;
   }
-  // 10. RFID ID Validation (1506)
+  // 11. RFID ID Validation (1506)
   else if (
     rawJson['Topic sub id'] === 'id validation (RFID)' ||
     rawJson['1003'] === 1506 ||
@@ -339,7 +355,7 @@ export function parseAndNormalizePacket(topic: string, rawJson: Record<string, u
     packetType = 'RFID_VALIDATION';
     summary = `Machine ${machineId} RFID card ID validation request.`;
   }
-  // 11. RFID Items Dispensed (1508)
+  // 12. RFID Items Dispensed (1508)
   else if (
     rawJson['Topic sub id'] === 'items dispensed (RFID)' ||
     rawJson['1003'] === 1508 ||
@@ -348,18 +364,6 @@ export function parseAndNormalizePacket(topic: string, rawJson: Record<string, u
   ) {
     packetType = 'RFID_DISPENSE';
     summary = `Machine ${machineId} RFID item dispensed confirmation.`;
-  }
-  // 12. General Board Acknowledgement (TP008 / 1008 / 1009)
-  else if (
-    rawJson['1003'] === 'TP008' ||
-    rawJson['1003'] === '1008' ||
-    rawJson['1003'] === 1008 ||
-    rawJson['CF004'] === 'TP008' ||
-    rawJson['TP008'] !== undefined ||
-    rawJson.Acknowledgement !== undefined
-  ) {
-    packetType = 'ACKNOWLEDGEMENT';
-    summary = `Machine ${machineId} board acknowledgement (TP008) received.`;
   }
 
   return {

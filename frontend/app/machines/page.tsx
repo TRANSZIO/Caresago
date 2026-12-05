@@ -24,12 +24,13 @@ import {
   User as UserIcon,
   Eye,
   AlertTriangle,
+  X,
 } from 'lucide-react';
 import { SpiralIcon } from '../../components/common/SpiralIcon';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { usePermission } from '../../hooks/usePermission';
-import { PERMISSIONS } from '../../lib/constants';
+import { PERMISSIONS, isMachineHeartbeatLive } from '../../lib/constants';
 
 export default function MachinesPage() {
   const router = useRouter();
@@ -45,12 +46,21 @@ export default function MachinesPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [currentTime, setCurrentTime] = useState(Date.now());
 
-  // Heartbeat ticker to refresh online/offline thresholds
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(Date.now()), 5000);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Heartbeat ticker (2s) to refresh per-machine (heartbeat_time + 10s) online thresholds
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(Date.now()), 2000);
     return () => clearInterval(timer);
   }, []);
 
@@ -74,12 +84,12 @@ export default function MachinesPage() {
 
   // Fetch Machines List
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ['machines', { page, pageSize, search, statusFilter }],
+    queryKey: ['machines', { page, pageSize, search: debouncedSearch, statusFilter }],
     queryFn: () =>
       vendingService.listMachines({
         page,
         limit: pageSize,
-        search: search || undefined,
+        search: debouncedSearch.trim() || undefined,
         status: statusFilter || undefined,
       }),
   });
@@ -105,12 +115,11 @@ export default function MachinesPage() {
     },
   });
 
-  const isMachineLive = (lastHeartbeat?: string | null, status?: string) => {
-    if (status === 'INACTIVE' || status === 'DISABLED') return false;
-    if (!lastHeartbeat) return false;
-    // Machine is Online only if a heartbeat ping arrived within the last 2 minutes (120 seconds)
-    return currentTime - new Date(lastHeartbeat).getTime() < 120000;
-  };
+  const isMachineLive = (
+    lastHeartbeat?: string | null,
+    status?: string,
+    heartbeatTimeSeconds?: number | null
+  ) => isMachineHeartbeatLive(lastHeartbeat, status, heartbeatTimeSeconds, currentTime);
 
   return (
     <AppLayout>
@@ -165,10 +174,23 @@ export default function MachinesPage() {
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
-                    setPage(1);
                   }}
-                  className="w-full h-9 pl-9 pr-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500 transition-all shadow-inner"
+                  className="w-full h-9 pl-9 pr-8 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-teal-500 transition-all shadow-inner"
                 />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      setDebouncedSearch('');
+                      setPage(1);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    title="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
 
               <select
@@ -181,8 +203,8 @@ export default function MachinesPage() {
               >
                 <option value="">All Statuses</option>
                 <option value="ONLINE">Online</option>
+                <option value="OFFLINE">Offline</option>
                 <option value="ACTIVE">Active</option>
-                <option value="INACTIVE">Offline</option>
                 <option value="MAINTENANCE">Maintenance</option>
               </select>
 
@@ -190,6 +212,7 @@ export default function MachinesPage() {
                 <button
                   onClick={() => {
                     setSearch('');
+                    setDebouncedSearch('');
                     setStatusFilter('');
                     setPage(1);
                   }}
@@ -244,7 +267,11 @@ export default function MachinesPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
                   {data.items.map((m, index) => {
-                    const isOnline = isMachineLive(m.last_heartbeat, m.status);
+                    const isOnline = isMachineLive(
+                      m.last_heartbeat,
+                      m.status,
+                      m.config?.heartbeat_time
+                    );
 
                     return (
                       <tr

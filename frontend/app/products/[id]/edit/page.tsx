@@ -60,6 +60,7 @@ export default function EditProductPage() {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Hygiene');
   const [customCategory, setCustomCategory] = useState('');
+  const [defaultPrice, setDefaultPrice] = useState<number | ''>('');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [status, setStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
@@ -86,6 +87,7 @@ export default function EditProductPage() {
   useEffect(() => {
     if (product) {
       setName(product.name || '');
+      setDefaultPrice(product.price !== undefined && product.price !== null ? Number(product.price) : '');
       setDescription(product.description || '');
       setImageUrl(product.image_url || '');
       setStatus(product.status || 'ACTIVE');
@@ -174,6 +176,7 @@ export default function EditProductPage() {
     updateMutation.mutate({
       name: name.trim(),
       category: finalCategory || null,
+      price: defaultPrice === '' ? 0 : Number(defaultPrice),
       description: description.trim() || null,
       image_url: imageUrl.trim() || null,
       status,
@@ -401,6 +404,30 @@ export default function EditProductPage() {
                       className="mt-2 w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 text-xs"
                     />
                   )}
+                </div>
+
+                {/* Default Price Field */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs text-slate-700 dark:text-slate-300 font-bold">
+                      Default Price (₹)
+                    </label>
+                    <span className="text-[11px] text-slate-400">Can be customized per spiral</span>
+                  </div>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">
+                      ₹
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      placeholder="e.g. 10"
+                      value={defaultPrice}
+                      onChange={(e) => setDefaultPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="w-full pl-8 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:border-teal-500 transition"
+                    />
+                  </div>
                 </div>
 
                 {/* Description & Dispenser Notes */}

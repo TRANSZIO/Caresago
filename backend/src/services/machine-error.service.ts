@@ -20,25 +20,52 @@ export class MachineErrorService {
     limit?: number;
     machineId?: number;
     status?: string;
+    search?: string;
   }) {
     const page = Math.max(1, params.page || 1);
     const limit = Math.max(1, Math.min(100, params.limit || 20));
     const skip = (page - 1) * limit;
 
-    const where: Record<string, unknown> = {};
+    const andConditions: Record<string, unknown>[] = [];
 
     if (!params.isSuperAdmin) {
       const subordinateIds = await authorizationService.getSubordinateUserIds(params.requestingUserId);
-      where.machine = {
-        OR: [
-          { assigned_user_id: { in: subordinateIds } },
-          { created_by: { in: subordinateIds } },
-        ],
-      };
+      andConditions.push({
+        machine: {
+          deleted_at: null,
+          OR: [
+            { assigned_user_id: { in: subordinateIds } },
+            {
+              AND: [
+                { assigned_user_id: null },
+                { created_by: { in: subordinateIds } },
+              ],
+            },
+          ],
+        },
+      });
+    } else {
+      andConditions.push({
+        machine: { deleted_at: null },
+      });
     }
 
-    if (params.machineId) where.machine_id = params.machineId;
-    if (params.status) where.status = params.status;
+    if (params.machineId) andConditions.push({ machine_id: params.machineId });
+    if (params.status) andConditions.push({ status: params.status });
+
+    if (params.search && params.search.trim()) {
+      const q = params.search.trim();
+      andConditions.push({
+        OR: [
+          { error_code: { contains: q } },
+          { error_info: { contains: q } },
+          { machine: { machine_id: { contains: q } } },
+          { machine: { machine_name: { contains: q } } },
+        ],
+      });
+    }
+
+    const where = andConditions.length > 0 ? { AND: andConditions } : {};
 
     const [items, total] = await Promise.all([
       prisma.machineError.findMany({

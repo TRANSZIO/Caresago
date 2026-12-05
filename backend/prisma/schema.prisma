@@ -368,12 +368,14 @@ model MachineConfig {
   item_vend_select Int      @default(1)
   spring_support   Int      @default(4)
   auto_vend        Boolean  @default(true)
+  motor_feedback   Boolean  @default(true)
   drop_sensor      Boolean  @default(true)
   quantity_max     Int      @default(60)
   stock_visible    Boolean  @default(true)
   stock_check      Boolean  @default(true)
   error_auto       Boolean  @default(true)
   error_timeout    Int      @default(1)
+  heartbeat_time   Int      @default(60)
   admin_flag       Int      @default(200)
   user_flag        Int      @default(200)
   payment_options  Json?
@@ -416,6 +418,7 @@ model MachineSpring {
   is_enabled    Boolean  @default(true)
   capacity      Int      @default(10)
   current_stock Int      @default(10)
+  low_stock     Int      @default(2)
   item_number   Int      @default(1)
   price         Decimal  @default(5.00) @db.Decimal(10, 2)
   product_id    Int?

@@ -40,12 +40,14 @@ export interface MachineConfigItem {
   item_vend_select: number;
   spring_support: number;
   auto_vend: boolean;
+  motor_feedback?: boolean;
   drop_sensor: boolean;
   quantity_max: number;
   stock_visible: boolean;
   stock_check: boolean;
   error_auto: boolean;
   error_timeout: number;
+  heartbeat_time?: number;
   admin_flag: number;
   user_flag: number;
   payment_options?: {
@@ -98,6 +100,7 @@ export interface MachineSpringItem {
   is_enabled: boolean;
   capacity: number;
   current_stock: number;
+  low_stock?: number;
   item_number: number;
   price: string | number;
   product_id?: number | null;

@@ -9,8 +9,10 @@ const router = Router();
 router.use(authMiddleware);
 
 router.get('/machines/:machineId', requirePermission(PERMISSIONS.INVENTORY_VIEW), InventoryController.getMachineInventory);
+router.post('/machines/:machineId/springs', requireAnyPermission([PERMISSIONS.INVENTORY_UPDATE, PERMISSIONS.MACHINE_CONFIG]), InventoryController.createSpring);
 router.post('/machines/:machineId/refill-all', requirePermission(PERMISSIONS.INVENTORY_REFILL), InventoryController.refillAllSprings);
 router.put('/springs/:springId', requireAnyPermission([PERMISSIONS.INVENTORY_UPDATE, PERMISSIONS.MACHINE_CONFIG]), InventoryController.updateSpring);
+router.delete('/springs/:springId', requireAnyPermission([PERMISSIONS.INVENTORY_UPDATE, PERMISSIONS.MACHINE_CONFIG]), InventoryController.deleteSpring);
 router.post('/springs/:springId/refill', requirePermission(PERMISSIONS.INVENTORY_REFILL), InventoryController.refillSpring);
 
 export default router;

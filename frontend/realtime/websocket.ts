@@ -51,6 +51,15 @@ class WebSocketClient {
       };
 
       this.ws.onclose = () => {
+        this.listeners.forEach((callback) =>
+          callback({
+            event: 'DISCONNECTED' as any,
+            entity: 'SESSION',
+            entity_id: 'ws',
+            version: 0,
+            timestamp: new Date().toISOString(),
+          })
+        );
         if (!this.isExplicitlyClosed) {
           console.log('[WS] Connection closed. Attempting reconnect in 3s...');
           this.scheduleReconnect();

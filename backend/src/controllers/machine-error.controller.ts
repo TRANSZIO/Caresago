@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../types/auth';
 import { machineErrorService } from '../services/machine-error.service';
+import { authorizationService } from '../services/authorization.service';
 
 export class MachineErrorController {
   static async listErrors(req: AuthenticatedRequest, res: Response) {
@@ -9,8 +10,9 @@ export class MachineErrorController {
       const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
       const machineId = req.query.machineId ? parseInt(req.query.machineId as string, 10) : undefined;
       const status = req.query.status as string;
+      const search = req.query.search as string;
 
-      const isSuperAdmin = req.user?.roles?.includes('SUPER_ADMIN') ?? false;
+      const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(req.user!.id);
 
       const result = await machineErrorService.listErrors({
         requestingUserId: req.user!.id,
@@ -19,6 +21,7 @@ export class MachineErrorController {
         limit,
         machineId,
         status,
+        search,
       });
 
       return res.status(200).json({ success: true, data: result });

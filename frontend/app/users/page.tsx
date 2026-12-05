@@ -344,8 +344,17 @@ export default function UsersPage() {
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [roleFilter, setRoleFilter] = useState('ALL');
+
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const [deleteConfirmModal, setDeleteConfirmModal] = useState<{
     isOpen: boolean;
@@ -363,14 +372,14 @@ export default function UsersPage() {
     isFetching,
     refetch,
   } = useQuery({
-    queryKey: ['users', { page, search, statusFilter, roleFilter }],
+    queryKey: ['users', { page, search: debouncedSearch, statusFilter, roleFilter }],
     queryFn: () =>
       userService.listUsers({
         page,
         limit: PAGE_SIZE,
-        search: search || undefined,
+        search: debouncedSearch.trim() || undefined,
         status: statusFilter !== 'ALL' ? statusFilter : undefined,
-        parent_id: search ? undefined : 0,
+        parent_id: debouncedSearch.trim() ? undefined : 0,
       }),
   });
 
@@ -423,12 +432,13 @@ export default function UsersPage() {
     });
   }, [roles]);
 
-  // Filter users by client-side criteria (status and role)
+  // Filter users by client-side criteria (status and role code/name)
   const displayedUsers = useMemo(() => {
     return operationalUsers.filter((u: UserItem) => {
       const matchStatus = statusFilter === 'ALL' || u.status === statusFilter;
       const matchRole =
-        roleFilter === 'ALL' || (u.roles && u.roles.includes(roleFilter));
+        roleFilter === 'ALL' ||
+        (u.roles && u.roles.some((rc) => rc.toUpperCase() === roleFilter.toUpperCase()));
       return matchStatus && matchRole;
     });
   }, [operationalUsers, statusFilter, roleFilter]);
@@ -554,7 +564,7 @@ export default function UsersPage() {
                 { label: 'All Roles', value: 'ALL' },
                 ...operationalRoles.map((r: RoleItem) => ({
                   label: r.role_name,
-                  value: r.role_name,
+                  value: r.role_code || r.role_name,
                 })),
               ]}
               icon={<Shield className="h-3.5 w-3.5" />}

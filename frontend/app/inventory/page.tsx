@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { vendingService } from '../../services/vending.service';
+import { isMachineHeartbeatLive } from '../../lib/constants';
 import { MachineSpringItem, ProductItem } from '../../types/vending';
 import {
   Layers,
@@ -19,6 +20,8 @@ import {
   X,
   Edit,
   RotateCcw,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 
 export default function InventoryPage() {
@@ -31,9 +34,29 @@ export default function InventoryPage() {
   const [editProductId, setEditProductId] = useState<number | ''>('');
   const [editCapacity, setEditCapacity] = useState<number>(10);
   const [editCurrentStock, setEditCurrentStock] = useState<number>(0);
+  const [editLowStock, setEditLowStock] = useState<number>(2);
+  const [editItemNumber, setEditItemNumber] = useState<number>(1);
   const [editPrice, setEditPrice] = useState<number>(5);
   const [editIsEnabled, setEditIsEnabled] = useState<boolean>(true);
   const [editError, setEditError] = useState('');
+
+  // Create & Delete Spiral Modal
+  const [createSpringModalOpen, setCreateSpringModalOpen] = useState(false);
+  const [newSpringNumber, setNewSpringNumber] = useState<number>(1);
+  const [newProductId, setNewProductId] = useState<number | ''>('');
+  const [newCapacity, setNewCapacity] = useState<number>(10);
+  const [newCurrentStock, setNewCurrentStock] = useState<number>(10);
+  const [newLowStock, setNewLowStock] = useState<number>(2);
+  const [newItemNumber, setNewItemNumber] = useState<number>(1);
+  const [newPrice, setNewPrice] = useState<number>(5);
+  const [newIsEnabled, setNewIsEnabled] = useState<boolean>(true);
+  const [deleteSpringTarget, setDeleteSpringTarget] = useState<MachineSpringItem | null>(null);
+  const [currentTime, setCurrentTime] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(Date.now()), 2000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Refill spring modal
   const [refillingSpring, setRefillingSpring] = useState<MachineSpringItem | null>(null);
@@ -124,11 +147,40 @@ export default function InventoryPage() {
     },
   });
 
+  const createSpringMutation = useMutation({
+    mutationFn: (payload: Partial<MachineSpringItem>) =>
+      vendingService.createSpring(selectedMachineId!, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['machine-inventory', selectedMachineId] });
+      queryClient.invalidateQueries({ queryKey: ['machine-details', selectedMachineId] });
+      setCreateSpringModalOpen(false);
+      showNotice('Spiral created after board ACK.');
+    },
+    onError: (err: any) => {
+      setEditError(err.response?.data?.message || 'Board ACK not received. Spiral was not created.');
+    },
+  });
+
+  const deleteSpringMutation = useMutation({
+    mutationFn: (springId: number) => vendingService.deleteSpring(springId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['machine-inventory', selectedMachineId] });
+      queryClient.invalidateQueries({ queryKey: ['machine-details', selectedMachineId] });
+      setDeleteSpringTarget(null);
+      showNotice('Spiral deleted after board ACK.');
+    },
+    onError: (err: any) => {
+      showNotice(err.response?.data?.message || 'Board ACK not received. Spiral was not deleted.');
+    },
+  });
+
   const handleOpenEdit = (spring: MachineSpringItem) => {
     setEditingSpring(spring);
     setEditProductId(spring.product_id || '');
     setEditCapacity(spring.capacity);
     setEditCurrentStock(spring.current_stock);
+    setEditLowStock(spring.low_stock ?? 2);
+    setEditItemNumber(spring.item_number || Math.max(1, spring.spring_number));
     setEditPrice(Number(spring.price));
     setEditIsEnabled(spring.is_enabled);
     setEditError('');
@@ -143,13 +195,33 @@ export default function InventoryPage() {
         product_id: editProductId === '' ? null : Number(editProductId),
         capacity: Number(editCapacity),
         current_stock: Number(editCurrentStock),
+        low_stock: Number(editLowStock),
+        item_number: Number(editItemNumber),
         price: Number(editPrice),
         is_enabled: editIsEnabled,
       },
     });
   };
 
+  const extractItemNumberFromCode = (productCode?: string | null, fallback = 1): number => {
+    const digits = String(productCode || '').replace(/\D/g, '');
+    if (digits) {
+      const parsed = parseInt(digits, 10);
+      if (!isNaN(parsed) && parsed >= 1) return parsed;
+    }
+    return fallback >= 1 ? fallback : 1;
+  };
+
   const currentMachine = machinesData?.items.find((m) => m.id === selectedMachineId);
+  const isSelectedMachineOnline = Boolean(
+    currentMachine &&
+      isMachineHeartbeatLive(
+        currentMachine.last_heartbeat,
+        currentMachine.status,
+        currentMachine.config?.heartbeat_time,
+        currentTime
+      )
+  );
 
   return (
     <AppLayout>
@@ -171,15 +243,35 @@ export default function InventoryPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {selectedMachineId && (
+            {selectedMachineId && isSelectedMachineOnline && (
               <>
+                <button
+                  onClick={() => {
+                    const validSprings = (inventoryData?.springs || []).filter((s) => s.spring_number >= 1);
+                    const nextNo = Math.max(0, ...validSprings.map((s) => s.spring_number)) + 1;
+                    setNewSpringNumber(nextNo);
+                    setNewProductId('');
+                    setNewCapacity(10);
+                    setNewCurrentStock(10);
+                    setNewLowStock(2);
+                    setNewItemNumber(nextNo);
+                    setNewPrice(5);
+                    setNewIsEnabled(true);
+                    setEditError('');
+                    setCreateSpringModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold uppercase tracking-wider shadow transition cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add Spiral</span>
+                </button>
                 <button
                   onClick={() => setRefillConfirmOpen(true)}
                   disabled={refillAllMutation.isPending}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white text-xs font-bold uppercase tracking-wider shadow transition disabled:opacity-50 cursor-pointer"
                 >
                   <PlusCircle className="h-4 w-4" />
-                  <span>Refill All Coils</span>
+                  <span>{refillAllMutation.isPending ? 'Waiting ACK...' : 'Refill All Coils'}</span>
                 </button>
                 <button
                   onClick={() => syncMqttMutation.mutate(selectedMachineId)}
@@ -200,6 +292,16 @@ export default function InventoryPage() {
             </button>
           </div>
         </div>
+
+        {/* Offline Notice Alert */}
+        {currentMachine && !isSelectedMachineOnline && (
+          <div className="flex items-center gap-2 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-700 dark:text-amber-300 text-xs font-semibold">
+            <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
+            <span>
+              Machine {currentMachine.machine_id} is currently Offline. Add, Configure, Delete, and Refill update actions are only shown when the machine is Online and can acknowledge board commands.
+            </span>
+          </div>
+        )}
 
         {/* Action Notice Alert */}
         {actionNotice && (
@@ -337,17 +439,20 @@ export default function InventoryPage() {
                     <th className="py-2.5 px-4">ASSIGNED PRODUCT</th>
                     <th className="py-2.5 px-4 text-center">VMC INDEX</th>
                     <th className="py-2.5 px-4">STOCK TELEMETRY</th>
+                    <th className="py-2.5 px-4 text-center">LOW STOCK</th>
                     <th className="py-2.5 px-4 text-right">UNIT PRICE</th>
                     <th className="py-2.5 px-4 text-center">HARDWARE</th>
-                    <th className="py-2.5 px-4 text-right">ACTIONS</th>
+                    {isSelectedMachineOnline && <th className="py-2.5 px-4 text-right">ACTIONS</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
-                  {inventoryData.springs.map((spring) => {
+                  {inventoryData.springs.filter((s) => s.spring_number >= 1).map((spring) => {
                     const fillPct =
                       spring.capacity > 0
-                        ? Math.round((spring.current_stock / spring.capacity) * 100)
+                        ? Math.min(100, Math.round((spring.current_stock / spring.capacity) * 100))
                         : 0;
+                    const lowThreshold = spring.low_stock ?? 2;
+                    const isLowStock = spring.current_stock <= lowThreshold;
 
                     return (
                       <tr
@@ -411,6 +516,13 @@ export default function InventoryPage() {
                           </div>
                         </td>
 
+                        {/* Low Stock Threshold */}
+                        <td className="py-3 px-4 text-center font-mono font-bold">
+                          <span className={isLowStock ? 'text-red-500' : 'text-amber-600 dark:text-amber-400'}>
+                            &le; {lowThreshold} {isLowStock ? '(Low)' : ''}
+                          </span>
+                        </td>
+
                         {/* Unit Price */}
                         <td className="py-3 px-4 text-right">
                           <span className="text-xs font-black text-slate-900 dark:text-white">
@@ -432,29 +544,39 @@ export default function InventoryPage() {
                         </td>
 
                         {/* Actions */}
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRefillingSpring(spring);
-                                setRefillQuantity(spring.capacity);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500 text-teal-600 dark:text-teal-400 hover:text-white border border-teal-500/20 text-[11px] font-bold transition"
-                            >
-                              <PlusCircle className="h-3 w-3" />
-                              <span>Refill</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(spring)}
-                              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                              title="Configure Slot"
-                            >
-                              <Edit className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
+                        {isSelectedMachineOnline && (
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRefillingSpring(spring);
+                                  setRefillQuantity(spring.capacity);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500 text-teal-600 dark:text-teal-400 hover:text-white border border-teal-500/20 text-[11px] font-bold transition"
+                              >
+                                <PlusCircle className="h-3 w-3" />
+                                <span>Refill</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(spring)}
+                                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                                title="Configure Slot"
+                              >
+                                <Edit className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteSpringTarget(spring)}
+                                className="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
+                                title="Delete Spiral"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -561,7 +683,12 @@ export default function InventoryPage() {
                       setEditProductId(val === '' ? '' : Number(val));
                       if (val) {
                         const sel = productsData?.items.find((p) => p.id === Number(val));
-                        if (sel) setEditPrice(Number(sel.price));
+                        if (sel) {
+                          setEditPrice(Number(sel.price));
+                          setEditItemNumber(
+                            extractItemNumberFromCode(sel.product_code, editingSpring.spring_number)
+                          );
+                        }
                       }
                     }}
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
@@ -575,10 +702,10 @@ export default function InventoryPage() {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                      Max Coil Capacity
+                      Capacity
                     </label>
                     <input
                       type="number"
@@ -602,12 +729,38 @@ export default function InventoryPage() {
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                     />
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                      Dispense Price (₹)
+                      Low Stock Alert
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      required
+                      value={editLowStock}
+                      onChange={(e) => setEditLowStock(parseInt(e.target.value) || 0)}
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                      Item Number
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={editItemNumber}
+                      onChange={(e) => setEditItemNumber(Math.max(1, parseInt(e.target.value) || 1))}
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                      Price (₹)
                     </label>
                     <input
                       type="number"
@@ -621,15 +774,15 @@ export default function InventoryPage() {
                   </div>
                   <div>
                     <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                      Hardware Enablement
+                      Status
                     </label>
                     <select
                       value={editIsEnabled ? '1' : '0'}
                       onChange={(e) => setEditIsEnabled(e.target.value === '1')}
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                     >
-                      <option value="1">Enabled (Active)</option>
-                      <option value="0">Disabled (Deactivated)</option>
+                      <option value="1">Enabled</option>
+                      <option value="0">Disabled</option>
                     </select>
                   </div>
                 </div>
@@ -647,7 +800,115 @@ export default function InventoryPage() {
                     disabled={updateSpringMutation.isPending}
                     className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl font-bold disabled:opacity-50 transition shadow"
                   >
-                    {updateSpringMutation.isPending ? 'Updating...' : 'Update Spring'}
+                    {updateSpringMutation.isPending ? 'Waiting for Board ACK...' : 'Update Spring'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Create New Spiral Modal */}
+        {createSpringModalOpen && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl p-6">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400">
+                  <Plus className="h-5 w-5" />
+                  <h3 className="font-bold text-base text-slate-900 dark:text-white">Add New Spiral</h3>
+                </div>
+                <button onClick={() => setCreateSpringModalOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              {editError && (
+                <div className="mt-3 p-3 bg-red-900/20 border border-red-500/40 rounded-xl text-red-500 text-xs">
+                  {editError}
+                </div>
+              )}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  createSpringMutation.mutate({
+                    spring_number: Math.max(1, newSpringNumber),
+                    product_id: newProductId === '' ? null : Number(newProductId),
+                    capacity: Math.max(1, newCapacity),
+                    current_stock: Math.min(newCapacity, Math.max(0, newCurrentStock)),
+                    low_stock: Math.max(0, newLowStock),
+                    item_number: Math.max(1, newItemNumber),
+                    price: Math.max(0, newPrice),
+                    is_enabled: newIsEnabled,
+                  });
+                }}
+                className="mt-4 space-y-4 text-xs"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Spiral # (&ge; 1)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      required
+                      value={newSpringNumber}
+                      onChange={(e) => setNewSpringNumber(Math.max(1, parseInt(e.target.value) || 1))}
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Assigned Product</label>
+                    <select
+                      value={newProductId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewProductId(val === '' ? '' : Number(val));
+                        if (val) {
+                          const sel = productsData?.items.find((p) => p.id === Number(val));
+                          if (sel) {
+                            setNewPrice(Number(sel.price));
+                            setNewItemNumber(extractItemNumberFromCode(sel.product_code, newSpringNumber));
+                          }
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    >
+                      <option value="">-- No Product --</option>
+                      {productsData?.items.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.product_code}) - ₹{Number(p.price).toFixed(2)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Capacity</label>
+                    <input type="number" min={1} required value={newCapacity} onChange={(e) => setNewCapacity(parseInt(e.target.value) || 1)} className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Stock</label>
+                    <input type="number" min={0} max={newCapacity} required value={newCurrentStock} onChange={(e) => setNewCurrentStock(parseInt(e.target.value) || 0)} className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Low Alert</label>
+                    <input type="number" min={0} required value={newLowStock} onChange={(e) => setNewLowStock(parseInt(e.target.value) || 0)} className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Item Number</label>
+                    <input type="number" min={1} required value={newItemNumber} onChange={(e) => setNewItemNumber(Math.max(1, parseInt(e.target.value) || 1))} className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Price (₹)</label>
+                    <input type="number" step="0.5" min={0} required value={newPrice} onChange={(e) => setNewPrice(parseFloat(e.target.value) || 0)} className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white" />
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <button type="button" onClick={() => setCreateSpringModalOpen(false)} className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl font-semibold">Cancel</button>
+                  <button type="submit" disabled={createSpringMutation.isPending} className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl font-bold disabled:opacity-50">
+                    {createSpringMutation.isPending ? 'Waiting for Board ACK...' : 'Create Spiral'}
                   </button>
                 </div>
               </form>
@@ -655,6 +916,22 @@ export default function InventoryPage() {
           </div>
         )}
       </div>
+
+      {/* Delete Spiral Confirmation Modal */}
+      <ConfirmModal
+        isOpen={Boolean(deleteSpringTarget)}
+        title={`Delete Spiral #${deleteSpringTarget?.spring_number ?? ''}`}
+        message={`Are you sure you want to delete Spiral #${deleteSpringTarget?.spring_number ?? ''}?`}
+        confirmText={deleteSpringMutation.isPending ? 'Waiting ACK...' : 'Delete'}
+        cancelText="Cancel"
+        variant="danger"
+        icon={<Trash2 className="h-5 w-5" />}
+        isLoading={deleteSpringMutation.isPending}
+        onConfirm={() => {
+          if (deleteSpringTarget) deleteSpringMutation.mutate(deleteSpringTarget.id);
+        }}
+        onCancel={() => setDeleteSpringTarget(null)}
+      />
 
       {/* Refill All Coils Confirmation Modal */}
       <ConfirmModal
