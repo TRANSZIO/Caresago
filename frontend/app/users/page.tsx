@@ -177,8 +177,8 @@ function UserTableRow({
         {/* Actions */}
         <td className="px-6 py-3.5 text-right">
           <div className="flex items-center justify-end gap-1">
-            {/* Quick Create Role under OEM if user can create roles */}
-            {(user.can_create_users || user.roles?.some((r) => r.toUpperCase().includes('OEM'))) && canCreateRole && (
+            {/* Quick Create Role inside user if target user has role/user creation permissions */}
+            {Boolean(user.can_create_roles || user.can_create_users) && canCreateRole && (
               <Link
                 href={`/roles/create?parentId=${user.id}`}
                 className="rounded-lg p-1.5 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/40 dark:text-indigo-400 transition cursor-pointer"
@@ -264,14 +264,14 @@ function UserTableRow({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {canCreateRole && (
+                  {Boolean(user.can_create_roles || user.can_create_users) && canCreateRole && (
                     <Link
                       href={`/roles/create?parentId=${user.id}`}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/40 dark:bg-indigo-950/40 dark:text-indigo-300 transition cursor-pointer"
                       title={`Create custom role under ${user.full_name || user.username}`}
                     >
                       <ShieldCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>Create Role in OEM</span>
+                      <span>Create Role</span>
                     </Link>
                   )}
                   {canCreate && (
@@ -343,6 +343,7 @@ export default function UsersPage() {
   const { hasPermission } = usePermission();
 
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -372,13 +373,14 @@ export default function UsersPage() {
     isFetching,
     refetch,
   } = useQuery({
-    queryKey: ['users', { page, search: debouncedSearch, statusFilter, roleFilter }],
+    queryKey: ['users', { page, pageSize, search: debouncedSearch, statusFilter, roleFilter }],
     queryFn: () =>
       userService.listUsers({
         page,
-        limit: PAGE_SIZE,
+        limit: pageSize,
         search: debouncedSearch.trim() || undefined,
         status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        role: roleFilter !== 'ALL' ? roleFilter : undefined,
         parent_id: debouncedSearch.trim() ? undefined : 0,
       }),
   });
@@ -432,28 +434,20 @@ export default function UsersPage() {
     });
   }, [roles]);
 
-  // Filter users by client-side criteria (status and role code/name)
-  const displayedUsers = useMemo(() => {
-    return operationalUsers.filter((u: UserItem) => {
-      const matchStatus = statusFilter === 'ALL' || u.status === statusFilter;
-      const matchRole =
-        roleFilter === 'ALL' ||
-        (u.roles && u.roles.some((rc) => rc.toUpperCase() === roleFilter.toUpperCase()));
-      return matchStatus && matchRole;
-    });
-  }, [operationalUsers, statusFilter, roleFilter]);
+  const displayedUsers = operationalUsers;
 
-  // Aggregate Metrics (CPIP style)
-  const totalUsersCount = operationalUsers.length;
-  const activeUsersCount = useMemo(() => {
-    return operationalUsers.filter((u) => u.status === 'ACTIVE').length;
-  }, [operationalUsers]);
-  const suspendedUsersCount = useMemo(() => {
-    return operationalUsers.filter((u) => u.status !== 'ACTIVE').length;
-  }, [operationalUsers]);
+  // Aggregate Metrics from backend totals scoped to the logged-in user's direct hierarchy
+  const totalUsersCount = usersData?.pagination?.total ?? usersData?.summary?.total ?? operationalUsers.length;
+  const activeUsersCount =
+    usersData?.summary?.active ?? operationalUsers.filter((u) => u.status === 'ACTIVE').length;
+  const suspendedUsersCount =
+    usersData?.summary?.inactive ?? operationalUsers.filter((u) => u.status !== 'ACTIVE').length;
   const rolesCount = operationalRoles.length;
 
-  const totalPages = usersData?.pagination?.totalPages || Math.max(Math.ceil(totalUsersCount / PAGE_SIZE), 1);
+  const totalPages = Math.max(
+    usersData?.pagination?.totalPages || Math.ceil(totalUsersCount / pageSize),
+    1
+  );
 
   return (
     <AppLayout>
@@ -544,7 +538,10 @@ export default function UsersPage() {
             {/* Status Filter */}
             <CustomSelect
               value={statusFilter}
-              onChange={(val) => setStatusFilter(val)}
+              onChange={(val) => {
+                setStatusFilter(val);
+                setPage(1);
+              }}
               options={[
                 { label: 'All Statuses', value: 'ALL' },
                 { label: 'ACTIVE', value: 'ACTIVE' },
@@ -559,7 +556,10 @@ export default function UsersPage() {
             {/* Role Filter */}
             <CustomSelect
               value={roleFilter}
-              onChange={(val) => setRoleFilter(val)}
+              onChange={(val) => {
+                setRoleFilter(val);
+                setPage(1);
+              }}
               options={[
                 { label: 'All Roles', value: 'ALL' },
                 ...operationalRoles.map((r: RoleItem) => ({
@@ -669,11 +669,11 @@ export default function UsersPage() {
             <div>
               Showing{' '}
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                {(page - 1) * PAGE_SIZE + 1}
+                {(page - 1) * pageSize + 1}
               </span>{' '}
               to{' '}
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                {Math.min(page * PAGE_SIZE, totalUsersCount)}
+                {Math.min(page * pageSize, totalUsersCount)}
               </span>{' '}
               of{' '}
               <span className="font-semibold text-slate-800 dark:text-slate-200">
@@ -683,6 +683,19 @@ export default function UsersPage() {
             </div>
 
             <div className="flex items-center gap-2">
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                <option value={5}>5 / page</option>
+                <option value={10}>10 / page</option>
+                <option value={20}>20 / page</option>
+                <option value={50}>50 / page</option>
+              </select>
               <button
                 onClick={() => setPage((p) => Math.max(p - 1, 1))}
                 disabled={page <= 1}

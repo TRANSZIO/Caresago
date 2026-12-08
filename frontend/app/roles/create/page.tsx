@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '../../../components/layout/AppLayout';
 import { PageHeader } from '../../../components/common/PageHeader';
+import { MachineIcon } from '../../../components/common/MachineIcon';
 import { roleService } from '../../../services/role.service';
 import { userService } from '../../../services/user.service';
 import { permissionService } from '../../../services/permission.service';
@@ -24,7 +25,6 @@ import {
   KeyRound,
   Search,
   Users,
-  Cpu,
   CreditCard,
   Receipt,
   Package,
@@ -40,7 +40,7 @@ function getModuleIcon(moduleName: string) {
   const norm = moduleName.toUpperCase();
   if (norm.includes('USER')) return <Users className="h-4 w-4" />;
   if (norm.includes('ROLE')) return <Shield className="h-4 w-4" />;
-  if (norm.includes('KIOSK') || norm.includes('MACHINE')) return <Cpu className="h-4 w-4" />;
+  if (norm.includes('KIOSK') || norm.includes('MACHINE')) return <MachineIcon className="h-4 w-4" />;
   if (norm.includes('PAYMENT')) return <CreditCard className="h-4 w-4" />;
   if (norm.includes('TRANSACTION')) return <Receipt className="h-4 w-4" />;
   if (norm.includes('INVENTORY') || norm.includes('PRODUCT')) return <Package className="h-4 w-4" />;
@@ -304,7 +304,7 @@ function CreateRoleContent() {
         title="Create Role"
         description={
           parentUser
-            ? `Define a custom role with permissions for OEM ${parentUser.full_name || parentUser.username}.`
+            ? `Define a custom role with permissions under ${parentUser.full_name || parentUser.username}.`
             : "Define a new role and configure its permissions to control user access."
         }
       />
@@ -317,10 +317,10 @@ function CreateRoleContent() {
             </div>
             <div>
               <p className="font-semibold">
-                Creating Custom Role under OEM: {parentUser.full_name || parentUser.username}
+                Creating Custom Role under: {parentUser.full_name || parentUser.username}
               </p>
               <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
-                Customer ID: {parentUser.customer_id || parentUser.employee_id || `#${parentUser.id}`} &bull; This role will be owned by this OEM and assignable to their sub-users.
+                Employee ID: {parentUser.customer_id || parentUser.employee_id || `#${parentUser.id}`} &bull; This role will belong to this user and be assignable to their sub-users.
               </p>
             </div>
           </div>
@@ -329,7 +329,7 @@ function CreateRoleContent() {
             onClick={() => router.push('/roles/create')}
             className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 hover:underline cursor-pointer"
           >
-            Clear OEM Scope
+            Clear Scope
           </button>
         </div>
       )}
@@ -377,7 +377,7 @@ function CreateRoleContent() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g., OEM_OPERATOR"
+                    placeholder="e.g., STORE_OPERATOR"
                     value={roleCode}
                     onChange={(e) => {
                       setRoleCode(e.target.value.toUpperCase().replace(/\s+/g, '_'));
@@ -424,7 +424,7 @@ function CreateRoleContent() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g., OEM Machine Operator"
+                    placeholder="e.g., Store Machine Operator"
                     value={roleName}
                     onChange={(e) => {
                       setRoleName(e.target.value);

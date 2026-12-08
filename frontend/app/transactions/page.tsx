@@ -15,7 +15,6 @@ import {
   XCircle,
   Clock,
   RotateCcw,
-  Cpu,
   Calendar,
   Download,
   IndianRupee,
@@ -25,8 +24,13 @@ import {
   Check,
   AlertTriangle,
   ChevronDown,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 import { SpiralIcon } from '../../components/common/SpiralIcon';
+import { useAuth } from '../../providers/AuthProvider';
+import { usePermission } from '../../hooks/usePermission';
+import { PERMISSIONS } from '../../lib/constants';
 
 interface MultiSelectOption {
   value: string;
@@ -203,10 +207,11 @@ function MultiSelectCheckboxDropdown({
 }
 
 const STATUS_OPTIONS: MultiSelectOption[] = [
-  { value: 'SUCCESS', label: 'SUCCESS' },
-  { value: 'PENDING', label: 'PENDING' },
-  { value: 'FAILED', label: 'FAILED' },
-  { value: 'REFUNDED', label: 'REFUNDED' },
+  { value: 'SUCCESS', label: 'Success' },
+  { value: 'FAILED', label: 'Failed' },
+  { value: 'REFUND_INITIATED', label: 'Refund Initiated' },
+  { value: 'REFUNDED', label: 'Refund Success' },
+  { value: 'PENDING', label: 'Pending' },
 ];
 
 const PAYMENT_OPTIONS: MultiSelectOption[] = [
@@ -219,6 +224,14 @@ const PAYMENT_OPTIONS: MultiSelectOption[] = [
 
 export default function TransactionsPage() {
   const queryClient = useQueryClient();
+  const { user: currentUser } = useAuth();
+  const { hasPermission } = usePermission();
+
+  const isSuperAdmin =
+    currentUser?.roles?.includes('SUPER_ADMIN') || currentUser?.username === 'superadmin';
+  const canViewTransactions = isSuperAdmin || hasPermission(PERMISSIONS.TRANSACTION_VIEW);
+  const canRefundTransactions = isSuperAdmin || hasPermission(PERMISSIONS.TRANSACTION_REFUND);
+
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [selectedMachineIds, setSelectedMachineIds] = useState<string[]>([]);
@@ -242,11 +255,13 @@ export default function TransactionsPage() {
   const [refundTarget, setRefundTarget] = useState<TransactionItem | null>(null);
   const [refundReason, setRefundReason] = useState('');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [exportingType, setExportingType] = useState<'csv' | 'pdf' | null>(null);
 
   // Fetch user-accessible machines list for filter dropdown
   const { data: machinesData } = useQuery({
     queryKey: ['machines-filter-list'],
     queryFn: () => vendingService.listMachines({ limit: 100 }),
+    enabled: canViewTransactions,
   });
 
   const machineOptions: MultiSelectOption[] = useMemo(() => {
@@ -300,6 +315,7 @@ export default function TransactionsPage() {
         startDate: dateRange.startDate,
         endDate: dateRange.endDate,
       }),
+    enabled: canViewTransactions,
   });
 
   const refundMutation = useMutation({
@@ -338,38 +354,252 @@ export default function TransactionsPage() {
     selectedPaymentTypes.length > 0 ||
     datePreset !== 'All';
 
-  // Export CSV handler
-  const handleExportCSV = () => {
-    if (!data?.items || data.items.length === 0) {
-      showNotice('No transactions available to export.');
-      return;
+  const getProductName = (t: TransactionItem) =>
+    t.product?.name ||
+    (t.item_number
+      ? `Item #${t.item_number}`
+      : t.spring_number
+        ? `Spiral #${t.spring_number}`
+        : 'Standard Item');
+
+  const getProductCode = (t: TransactionItem) =>
+    t.product?.product_code ||
+    (t.item_number ? `ITEM-${t.item_number}` : t.spring_number ? `SPIRAL-${t.spring_number}` : '—');
+
+  const getVendingStatus = (t: TransactionItem): 'Success' | 'Failed' | 'Pending' => {
+    const vs = String(t.vending_status || '').toUpperCase();
+    const ps = String(t.status || '').toUpperCase();
+    if (vs === 'DISPENSED' || vs === 'SUCCESS' || (!vs && ps === 'SUCCESS')) {
+      return 'Success';
     }
+    if (
+      ['DISPENSE_FAILED', 'FAILED', 'FAILURE'].includes(vs) ||
+      ['FAILED', 'FAILURE', 'DISPENSE_FAILED', 'REFUNDED', 'REFUND_SUCCESS', 'REFUND_INITIATED', 'REFUND_FAILED'].includes(ps)
+    ) {
+      return 'Failed';
+    }
+    return 'Pending';
+  };
 
-    const headers = ['S/No', 'Transaction ID', 'Date & Time', 'Machine', 'Item', 'Qty', 'Payment Type', 'Amount (INR)', 'Status'];
-    const rows = data.items.map((t, idx) => [
-      idx + 1,
-      t.transaction_id,
-      new Date(t.timestamp).toLocaleString('en-IN'),
-      t.machine?.machine_id || '',
-      t.product?.name || 'Standard Item',
-      t.quantity || 1,
-      t.payment_type || 'UPI',
-      Number(t.amount).toFixed(2),
-      t.status,
-    ]);
+  const getPaymentStatus = (
+    t: TransactionItem
+  ): 'Success' | 'Failed' | 'Refund Initiated' | 'Refund Success' | 'Pending' => {
+    const ps = String(t.status || '').toUpperCase();
+    if (ps === 'REFUNDED' || ps === 'REFUND_SUCCESS') return 'Refund Success';
+    if (ps === 'REFUND_INITIATED') return 'Refund Initiated';
+    if (ps === 'FAILED' || ps === 'FAILURE' || ps === 'REFUND_FAILED') return 'Failed';
+    if (ps === 'SUCCESS' || ps === 'DISPENSED' || ps === 'PAID') return 'Success';
+    return 'Pending';
+  };
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.map((cell) => `"${cell}"`).join(','))].join('\n');
+  const getAutoRefundInfo = (t: TransactionItem) => {
+    const ps = String(t.status || '').toUpperCase();
+    const isManual = String(t.error_reason || '').toLowerCase().includes('manual');
+    const refundAmt = Number(t.refund_amount || t.amount || 0).toFixed(2);
+    const isUpi = String(t.payment_type || '').toUpperCase().includes('UPI');
 
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `caresago_transactions_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showNotice('Transaction ledger exported to CSV successfully.');
+    if (ps === 'REFUND_INITIATED') {
+      return {
+        text: `Initiated (₹${refundAmt})`,
+        shortText: 'Initiated',
+        variant: 'initiated' as const,
+        canTrigger: false,
+      };
+    }
+    if (ps === 'REFUNDED' || ps === 'REFUND_SUCCESS') {
+      return {
+        text: `${isManual ? 'Manual' : 'Success'} (₹${refundAmt})`,
+        shortText: isManual ? 'Manual' : 'Yes',
+        variant: 'success' as const,
+        canTrigger: false,
+      };
+    }
+    if (ps === 'REFUND_FAILED') {
+      return {
+        text: 'Failed',
+        shortText: 'Failed',
+        variant: 'failed' as const,
+        canTrigger: true,
+      };
+    }
+    if (getVendingStatus(t) === 'Failed' && isUpi && Number(t.amount) > 0) {
+      return {
+        text: 'Pending',
+        shortText: 'Pending',
+        variant: 'pending' as const,
+        canTrigger: true,
+      };
+    }
+    return {
+      text: '—',
+      shortText: 'No',
+      variant: 'none' as const,
+      canTrigger: false,
+    };
+  };
+
+  const formatTxnTime = (timestamp: string) =>
+    new Date(timestamp).toLocaleString('en-IN', {
+      month: 'short',
+      day: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+
+  const fetchAllFilteredForExport = async (): Promise<{ items: TransactionItem[]; total: number }> => {
+    const res = await vendingService.listTransactions({
+      page: 1,
+      limit: 1000,
+      machineIds: selectedMachineIds.length > 0 ? selectedMachineIds.join(',') : undefined,
+      statuses: selectedStatuses.length > 0 ? selectedStatuses.join(',') : undefined,
+      paymentTypes: selectedPaymentTypes.length > 0 ? selectedPaymentTypes.join(',') : undefined,
+      search: debouncedSearch || undefined,
+      startDate: dateRange.startDate,
+      endDate: dateRange.endDate,
+    });
+    return {
+      items: res?.items || [],
+      total: res?.pagination?.total ?? (res?.items?.length || 0),
+    };
+  };
+
+  // Export Excel (CSV) handler
+  const handleExportCSV = async () => {
+    setExportingType('csv');
+    try {
+      const { items, total } = await fetchAllFilteredForExport();
+      if (items.length === 0) {
+        showNotice('No transactions available to export.');
+        return;
+      }
+
+      const headers = [
+        'SN',
+        'Transaction ID',
+        'Machine ID',
+        'Time',
+        'Product',
+        'Item Code',
+        'Amount (INR)',
+        'Payment Type',
+        'Vending Status',
+        'Payment Status',
+        'Automatic Refund',
+      ];
+      const rows = items.map((t, idx) => [
+        Math.max(1, total - idx),
+        t.transaction_id,
+        t.machine?.machine_id || `M-${t.machine_id}`,
+        formatTxnTime(t.timestamp),
+        getProductName(t),
+        getProductCode(t),
+        Number(t.amount).toFixed(2),
+        t.payment_type || 'UPI',
+        getVendingStatus(t),
+        getPaymentStatus(t),
+        getAutoRefundInfo(t).text,
+      ]);
+
+      const csvLines = [
+        headers.join(','),
+        ...rows.map((row) =>
+          row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
+        ),
+      ].join('\n');
+
+      const blob = new Blob(['\uFEFF' + csvLines], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `caresago_transactions_${Date.now()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showNotice(`Exported ${items.length} transactions to Excel (CSV).`);
+    } catch {
+      showNotice('Failed to export Excel (CSV).');
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  // Export PDF handler
+  const handleExportPDF = async () => {
+    setExportingType('pdf');
+    try {
+      const { items, total } = await fetchAllFilteredForExport();
+      if (items.length === 0) {
+        showNotice('No transactions available to export.');
+        return;
+      }
+
+      const { jsPDF } = await import('jspdf');
+      const autoTableModule = await import('jspdf-autotable');
+      const autoTable = autoTableModule.default;
+
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+      doc.setFontSize(14);
+      doc.text('CareSago Transactions Report', 28, 32);
+      doc.setFontSize(9);
+      doc.setTextColor(100);
+      doc.text(
+        `Generated: ${new Date().toLocaleString('en-IN')}  |  Total Records: ${total}`,
+        28,
+        48
+      );
+
+      const tableRows = items.map((t, idx) => [
+        String(Math.max(1, total - idx)),
+        `${t.transaction_id}\n${t.machine?.machine_id || `M-${t.machine_id}`}`,
+        formatTxnTime(t.timestamp),
+        `${getProductName(t)}\n${getProductCode(t)}`,
+        `INR ${Number(t.amount).toFixed(2)}`,
+        t.payment_type || 'UPI',
+        getVendingStatus(t),
+        getPaymentStatus(t),
+        getAutoRefundInfo(t).text.replace('₹', 'INR '),
+      ]);
+
+      autoTable(doc, {
+        startY: 60,
+        margin: { left: 28, right: 28 },
+        head: [
+          [
+            'SN',
+            'Transaction ID / Machine ID',
+            'Time',
+            'Product / Item Code',
+            'Amount',
+            'Payment Type',
+            'Vending Status',
+            'Payment Status',
+            'Automatic Refund',
+          ],
+        ],
+        body: tableRows,
+        styles: { fontSize: 7.5, cellPadding: 4, overflow: 'linebreak' },
+        headStyles: { fillColor: [13, 148, 136], textColor: 255, fontStyle: 'bold' },
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 32 },
+          4: { halign: 'right' },
+          5: { halign: 'center' },
+          6: { halign: 'center' },
+          7: { halign: 'center' },
+          8: { halign: 'center' },
+        },
+      });
+
+      doc.save(`caresago_transactions_${Date.now()}.pdf`);
+      showNotice(`Exported ${items.length} transactions to PDF.`);
+    } catch {
+      showNotice('Failed to export PDF report.');
+    } finally {
+      setExportingType(null);
+    }
   };
 
   // Payment Badge styling matching coffee_vending
@@ -410,33 +640,62 @@ export default function TransactionsPage() {
     );
   };
 
-  // Status Badge styling matching coffee_vending
-  const getStatusBadge = (status: string) => {
-    const raw = String(status || '').toUpperCase();
-    if (raw === 'SUCCESS' || raw === 'DISPENSED' || raw === 'PAID') {
+  const getVendingStatusBadge = (t: TransactionItem) => {
+    const label = getVendingStatus(t);
+    if (label === 'Success') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest text-emerald-500 bg-emerald-500/10 border border-emerald-500/20">
-          <CheckCircle2 size={12} /> SUCCESS
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
+          <CheckCircle2 size={12} /> Success
         </span>
       );
     }
-    if (raw === 'REFUNDED') {
+    if (label === 'Failed') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest text-amber-500 bg-amber-500/10 border border-amber-500/20">
-          <RotateCcw size={12} /> REFUNDED
-        </span>
-      );
-    }
-    if (raw === 'PENDING') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest text-blue-500 bg-blue-500/10 border border-blue-500/20">
-          <Clock size={12} /> PENDING
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20">
+          <XCircle size={12} /> Failed
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest text-red-500 bg-red-500/10 border border-red-500/20">
-        <XCircle size={12} /> FAILED
+      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400 bg-blue-500/10 border border-blue-500/20">
+        <Clock size={12} /> Pending
+      </span>
+    );
+  };
+
+  const getPaymentStatusBadge = (t: TransactionItem) => {
+    const label = getPaymentStatus(t);
+    if (label === 'Success') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
+          <CheckCircle2 size={12} /> Success
+        </span>
+      );
+    }
+    if (label === 'Refund Success') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-teal-600 dark:text-teal-400 bg-teal-500/10 border border-teal-500/20">
+          <RotateCcw size={12} /> Refund Success
+        </span>
+      );
+    }
+    if (label === 'Refund Initiated') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20">
+          <RotateCcw size={12} /> Refund Initiated
+        </span>
+      );
+    }
+    if (label === 'Pending') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400 bg-blue-500/10 border border-blue-500/20">
+          <Clock size={12} /> Pending
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20">
+        <XCircle size={12} /> Failed
       </span>
     );
   };
@@ -451,22 +710,40 @@ export default function TransactionsPage() {
               <CreditCard className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight m-0">
-                Transactions
-              </h1>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight m-0">
+                  Transactions
+                </h1>
+                {canViewTransactions && data?.pagination && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                    Total: {data.pagination.total}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Real-time Vending, Sales, Refunds and Warnings
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
+              type="button"
               onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:border-amber-500 hover:text-amber-500 transition shadow-sm"
+              disabled={exportingType !== null}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition shadow-sm disabled:opacity-50 cursor-pointer"
             >
-              <Download className="h-4 w-4" />
-              <span>Export CSV</span>
+              <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
+              <span>{exportingType === 'csv' ? 'Exporting...' : 'Export Excel (CSV)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPDF}
+              disabled={exportingType !== null}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:border-red-500 hover:text-red-600 dark:hover:text-red-400 transition shadow-sm disabled:opacity-50 cursor-pointer"
+            >
+              <FileText className="h-4 w-4 text-red-500" />
+              <span>{exportingType === 'pdf' ? 'Exporting...' : 'Export PDF'}</span>
             </button>
           </div>
         </div>
@@ -595,7 +872,19 @@ export default function TransactionsPage() {
 
           {/* Table */}
           <div className="overflow-x-auto">
-            {isLoading ? (
+            {!canViewTransactions ? (
+              <div className="flex flex-col items-center justify-center py-20 gap-3 text-slate-400">
+                <AlertTriangle className="h-9 w-9 text-amber-500" />
+                <div className="text-center space-y-1">
+                  <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                    Permission Required
+                  </p>
+                  <p className="text-xs text-slate-500 max-w-sm">
+                    You do not have permission (TRANSACTION_VIEW) to view transaction records.
+                  </p>
+                </div>
+              </div>
+            ) : isLoading ? (
               <div className="flex flex-col items-center justify-center py-20 gap-3 text-slate-400">
                 <RefreshCw className="h-7 w-7 animate-spin text-amber-500" />
                 <span className="text-xs font-medium">Loading transaction records...</span>
@@ -628,123 +917,137 @@ export default function TransactionsPage() {
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                        <th className="py-2.5 px-4 text-center w-24">S/NO</th>
-                        <th className="py-2.5 px-4">MACHINE ID</th>
-                        <th className="py-2.5 px-4">PRODUCT</th>
+                        <th className="py-2.5 px-4 text-center w-16">SN</th>
                         <th className="py-2.5 px-4">TRANSACTION ID</th>
                         <th className="py-2.5 px-4">TIME</th>
+                        <th className="py-2.5 px-4">PRODUCT</th>
                         <th className="py-2.5 px-4 text-right">AMOUNT</th>
                         <th className="py-2.5 px-4 text-center">PAYMENT TYPE</th>
-                        <th className="py-2.5 px-4 text-center">STATUS</th>
-                        <th className="py-2.5 px-4 text-center">REFUND</th>
+                        <th className="py-2.5 px-4 text-center">VENDING STATUS</th>
+                        <th className="py-2.5 px-4 text-center">PAYMENT STATUS</th>
+                        <th className="py-2.5 px-4 text-center">AUTOMATIC REFUND</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
-                      {data.items.map((t, index) => (
-                        <tr
-                          key={t.id}
-                          onClick={() => setSelectedTxn(t)}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer group"
-                        >
-                          {/* Serial Number (Overall count including success and failure) */}
-                          <td className="py-3 px-4 text-center font-bold text-slate-500 dark:text-slate-400">
-                            #{((page - 1) * pageSize) + index + 1}
-                          </td>
+                      {data.items.map((t, index) => {
+                        const totalCount = data.pagination?.total ?? data.items.length;
+                        const serialNumber = Math.max(1, totalCount - ((page - 1) * pageSize) - index);
+                        const autoRefund = getAutoRefundInfo(t);
 
-                          {/* Machine ID */}
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        return (
+                          <tr
+                            key={t.id}
+                            onClick={() => setSelectedTxn(t)}
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer group"
+                          >
+                            {/* SN (Higher count for recent transaction) */}
+                            <td className="py-3 px-4 text-center font-bold text-slate-500 dark:text-slate-400 font-mono">
+                              #{serialNumber}
+                            </td>
+
+                            {/* Transaction ID with Machine ID underneath in small */}
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-1.5">
+                                <code className="text-xs font-mono font-bold text-teal-700 dark:text-teal-400 bg-teal-500/10 px-2 py-0.5 rounded-md border border-teal-500/20 group-hover:border-teal-500/50 transition">
+                                  {t.transaction_id}
+                                </code>
+                                <Eye className="h-3.5 w-3.5 text-slate-400 opacity-0 group-hover:opacity-100 transition shrink-0" />
+                              </div>
+                              <span className="text-[10px] font-mono text-slate-400 block mt-1">
                                 {t.machine?.machine_id || `M-${t.machine_id}`}
                               </span>
-                            </div>
-                            <span className="text-[10px] text-slate-400 block truncate max-w-[140px]">
-                              {t.machine?.machine_name || 'Vending Unit'}
-                            </span>
-                          </td>
+                            </td>
 
-                          {/* Product / Spiral Item Details */}
-                          <td className="py-3 px-4">
-                            <span className="font-bold text-slate-900 dark:text-white block truncate max-w-[160px]">
-                              {t.product?.name ||
-                                (t.item_number
-                                  ? `Item #${t.item_number}`
-                                  : t.spring_number
-                                    ? `Spiral #${t.spring_number}`
-                                    : 'Standard Item')}
-                            </span>
-                            <span className="text-[10px] font-mono text-slate-400 block">
-                              {t.product?.product_code ? `${t.product.product_code} • ` : ''}
-                              {t.spring_number ? `S#${t.spring_number}` : ''}
-                              {t.item_number ? ` (Item #${t.item_number})` : ''}
-                            </span>
-                          </td>
+                            {/* Time */}
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 text-xs whitespace-nowrap">
+                                <Clock size={13} className="text-slate-400 shrink-0" />
+                                <span>{formatTxnTime(t.timestamp)}</span>
+                              </div>
+                            </td>
 
-                          {/* Transaction ID */}
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-1.5">
-                              <code className="text-xs font-mono font-bold text-teal-700 dark:text-teal-400 bg-teal-500/10 px-2 py-0.5 rounded-md border border-teal-500/20 group-hover:border-teal-500/50 transition">
-                                {t.transaction_id}
-                              </code>
-                              <Eye className="h-3.5 w-3.5 text-slate-400 opacity-0 group-hover:opacity-100 transition" />
-                            </div>
-                          </td>
-
-                          {/* Time */}
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 text-xs">
-                              <Clock size={13} className="text-slate-400 shrink-0" />
-                              <span>
-                                {new Date(t.timestamp).toLocaleString('en-IN', {
-                                  month: 'short',
-                                  day: '2-digit',
-                                  year: 'numeric',
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                  second: '2-digit',
-                                  hour12: false,
-                                })}
+                            {/* Product (Exact name + Item Code underneath) */}
+                            <td className="py-3 px-4">
+                              <span className="font-bold text-slate-900 dark:text-white block truncate max-w-[180px]">
+                                {getProductName(t)}
                               </span>
-                            </div>
-                          </td>
-
-                          {/* Amount */}
-                          <td className="py-3 px-4 text-right">
-                            <span className="text-sm font-black text-slate-900 dark:text-white">
-                              ₹{Number(t.amount).toFixed(2)}
-                            </span>
-                          </td>
-
-                          {/* Payment Type */}
-                          <td className="py-3 px-4 text-center">
-                            {getPaymentBadge(t.payment_type)}
-                          </td>
-
-                          {/* Status */}
-                          <td className="py-3 px-4 text-center">
-                            {getStatusBadge(t.status)}
-                          </td>
-
-                          {/* Refund Action Column */}
-                          <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
-                            {t.status === 'REFUNDED' ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20">
-                                Refunded
+                              <span className="text-[10px] font-mono text-slate-400 block mt-0.5">
+                                {getProductCode(t)}
                               </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setRefundTarget(t)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-amber-500 hover:bg-amber-500/10 border border-slate-200 dark:border-slate-700 transition"
-                                title="Issue Refund"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                                <span>Refund</span>
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+
+                            {/* Amount */}
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <span className="text-sm font-black text-slate-900 dark:text-white">
+                                ₹{Number(t.amount).toFixed(2)}
+                              </span>
+                            </td>
+
+                            {/* Payment Type */}
+                            <td className="py-3 px-4 text-center">
+                              {getPaymentBadge(t.payment_type)}
+                            </td>
+
+                            {/* Vending Status (Success / Failed) */}
+                            <td className="py-3 px-4 text-center whitespace-nowrap">
+                              {getVendingStatusBadge(t)}
+                            </td>
+
+                            {/* Payment Status (Success / Failed / Refund Initiated / Refund Success) */}
+                            <td className="py-3 px-4 text-center whitespace-nowrap">
+                              {getPaymentStatusBadge(t)}
+                            </td>
+
+                            {/* Automatic Refund */}
+                            <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
+                              {autoRefund.variant === 'success' && (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-teal-600 dark:text-teal-400 bg-teal-500/10 border border-teal-500/20">
+                                  <RotateCcw className="h-3 w-3" /> {autoRefund.text}
+                                </span>
+                              )}
+                              {autoRefund.variant === 'initiated' && (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20">
+                                  <Clock className="h-3 w-3" /> {autoRefund.text}
+                                </span>
+                              )}
+                              {autoRefund.variant === 'failed' && (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20">
+                                    Failed
+                                  </span>
+                                  {canRefundTransactions && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setRefundTarget(t)}
+                                      className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 border border-amber-500/30 transition cursor-pointer"
+                                    >
+                                      Retry
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              {autoRefund.variant === 'pending' && (
+                                canRefundTransactions ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setRefundTarget(t)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 border border-amber-500/30 transition cursor-pointer"
+                                    title="Trigger Refund"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    <span>Refund</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-xs font-semibold text-slate-400">Pending</span>
+                                )
+                              )}
+                              {autoRefund.variant === 'none' && (
+                                <span className="text-xs font-semibold text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
             )}
@@ -778,6 +1081,7 @@ export default function TransactionsPage() {
                   }}
                   className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300"
                 >
+                  <option value={5}>5 / page</option>
                   <option value={10}>10 / page</option>
                   <option value={20}>20 / page</option>
                   <option value={50}>50 / page</option>
@@ -790,7 +1094,9 @@ export default function TransactionsPage() {
                 >
                   Previous
                 </button>
-                <span className="px-2 font-bold text-slate-800 dark:text-slate-200">{page}</span>
+                <span className="px-2 font-bold text-slate-800 dark:text-slate-200">
+                  Page {page} of {Math.max(1, data.pagination.totalPages)}
+                </span>
                 <button
                   disabled={page >= data.pagination.totalPages}
                   onClick={() => setPage((p) => p + 1)}
@@ -896,10 +1202,11 @@ export default function TransactionsPage() {
 
                   <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                      Dispense Status
+                      Vending &amp; Payment Status
                     </span>
-                    <div className="mt-0.5">
-                      {getStatusBadge(selectedTxn.status)}
+                    <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                      {getVendingStatusBadge(selectedTxn)}
+                      {getPaymentStatusBadge(selectedTxn)}
                     </div>
                   </div>
                 </div>
@@ -932,10 +1239,16 @@ export default function TransactionsPage() {
                 </div>
 
                 {/* Refund Status */}
-                {selectedTxn.status === 'REFUNDED' && (
+                {(selectedTxn.status === 'REFUNDED' ||
+                  selectedTxn.status === 'REFUND_SUCCESS' ||
+                  selectedTxn.status === 'REFUND_INITIATED') && (
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs">
-                    <span className="font-bold block">Refund Processed</span>
-                    <span className="text-[11px]">Ledger credited back to customer account.</span>
+                    <span className="font-bold block">
+                      {selectedTxn.status === 'REFUND_INITIATED' ? 'Refund Initiated' : 'Refund Processed'}
+                    </span>
+                    <span className="text-[11px]">
+                      {selectedTxn.error_reason || 'Ledger credited back to customer account.'}
+                    </span>
                   </div>
                 )}
               </div>
@@ -943,7 +1256,8 @@ export default function TransactionsPage() {
               {/* Modal Footer */}
               <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between">
                 <div>
-                  {selectedTxn.status !== 'REFUNDED' && (
+                  {canRefundTransactions &&
+                    !['REFUNDED', 'REFUND_SUCCESS', 'REFUND_INITIATED'].includes(selectedTxn.status) && (
                     <button
                       type="button"
                       onClick={() => {

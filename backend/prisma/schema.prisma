@@ -334,6 +334,7 @@ model Machine {
   model_type       String                @default("rental") @db.VarChar(50)
   location         String?               @db.VarChar(255)
   description      String?               @db.VarChar(500)
+  connectivity     String?               @default("WIFI") @db.VarChar(20)
   image_url        String?               @db.VarChar(500)
   status           String                @default("INACTIVE") @db.VarChar(50)
   assigned_user_id Int?
@@ -370,7 +371,7 @@ model MachineConfig {
   auto_vend        Boolean  @default(true)
   motor_feedback   Boolean  @default(true)
   drop_sensor      Boolean  @default(true)
-  quantity_max     Int      @default(60)
+  quantity_max     Int      @default(1)
   stock_visible    Boolean  @default(true)
   stock_check      Boolean  @default(true)
   error_auto       Boolean  @default(true)
@@ -415,14 +416,14 @@ model MachineSpring {
   id            Int      @id @default(autoincrement())
   machine_id    Int
   spring_number Int
-  is_enabled    Boolean  @default(true)
+  is_enabled    Boolean  @default(false)
   capacity      Int      @default(10)
-  current_stock Int      @default(10)
-  low_stock     Int      @default(2)
-  item_number   Int      @default(1)
-  price         Decimal  @default(5.00) @db.Decimal(10, 2)
+  current_stock Int      @default(0)
+  low_stock     Int      @default(0)
+  item_number   Int      @default(0)
+  price         Decimal  @default(0.00) @db.Decimal(10, 2)
   product_id    Int?
-  status        String   @default("READY") @db.VarChar(50)
+  status        String   @default("Disabled") @db.VarChar(50)
   created_at    DateTime @default(now())
   updated_at    DateTime @updatedAt
 
@@ -490,15 +491,18 @@ model MachineError {
 }
 
 model MachineHeartbeat {
-  id          Int      @id @default(autoincrement())
-  machine_id  Int      @unique
-  live_status String   @default("ONLINE") @db.VarChar(50)
-  last_ping   DateTime @default(now())
-  raw_payload Json?
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+  id                   Int       @id @default(autoincrement())
+  machine_id           Int       @unique
+  live_status          String    @default("ONLINE") @db.VarChar(50)
+  last_ping            DateTime  @default(now())
+  status_since         DateTime?
+  connected_seconds    Int       @default(0)
+  disconnected_seconds Int       @default(0)
+  raw_payload          Json?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @updatedAt
 
-  machine     Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  machine              Machine   @relation(fields: [machine_id], references: [id], onDelete: Cascade)
 
   @@map("machine_heartbeat_logs")
 }

@@ -44,8 +44,8 @@ export default function RolesPage() {
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.roles?.includes('SUPER_ADMIN') || currentUser?.username === 'superadmin';
 
-  const [activeTab, setActiveTab] = useState<'platform' | 'oem'>('platform');
-  const [selectedOemCreator, setSelectedOemCreator] = useState<string>('all');
+  const [activeTab, setActiveTab] = useState<'platform' | 'sub_roles'>('platform');
+  const [selectedSubCreator, setSelectedSubCreator] = useState<string>('all');
   const [search, setSearch] = useState('');
 
   // Create Role State
@@ -239,33 +239,35 @@ export default function RolesPage() {
     return operationalRoles.filter(isPlatformRole);
   }, [operationalRoles]);
 
-  const oemRoles = useMemo(() => {
+  const subRoles = useMemo(() => {
     return operationalRoles.filter((r) => !isPlatformRole(r));
   }, [operationalRoles]);
 
-  const oemCreators = useMemo(() => {
+  const subCreators = useMemo(() => {
     const map = new Map<string, string>();
-    oemRoles.forEach((r) => {
+    subRoles.forEach((r) => {
       if (r.creator?.username) {
         map.set(r.creator.username, r.creator.username);
       }
     });
     return Array.from(map.keys());
-  }, [oemRoles]);
+  }, [subRoles]);
 
-  // Scoped visible roles depending on whether Super Admin is in Platform or OEM roles tab
+  // Non-superadmin users strictly see ONLY roles they created themselves; Super Admin splits Platform vs Sub Roles
   const visibleRoles = useMemo(() => {
     if (!isSuperAdmin) {
-      return operationalRoles.filter((r) => !isPlatformRole(r));
+      return operationalRoles.filter(
+        (r) => !isPlatformRole(r) && r.created_by === currentUser?.id
+      );
     }
     if (activeTab === 'platform') {
       return platformRoles;
     }
-    if (selectedOemCreator === 'all') {
-      return oemRoles;
+    if (selectedSubCreator === 'all') {
+      return subRoles;
     }
-    return oemRoles.filter((r) => r.creator?.username === selectedOemCreator);
-  }, [isSuperAdmin, activeTab, platformRoles, oemRoles, selectedOemCreator, operationalRoles]);
+    return subRoles.filter((r) => r.creator?.username === selectedSubCreator);
+  }, [isSuperAdmin, currentUser?.id, activeTab, platformRoles, subRoles, selectedSubCreator, operationalRoles]);
 
   const isRoleCodeTaken = useMemo(() => {
     const code = roleCode.trim().toUpperCase().replace(/\s+/g, '_');
@@ -293,9 +295,9 @@ export default function RolesPage() {
     });
   }, [visibleRoles, search]);
 
-  // Aggregate Metrics (CPIP style)
+  // Aggregate Metrics
   const totalRolesCount = isSuperAdmin
-    ? (activeTab === 'platform' ? platformRoles.length : oemRoles.length)
+    ? (activeTab === 'platform' ? platformRoles.length : subRoles.length)
     : visibleRoles.length;
   const totalUserAssignments = useMemo(() => {
     return visibleRoles.reduce((sum, r) => sum + (r._count?.user_roles || 0), 0);
@@ -385,23 +387,23 @@ export default function RolesPage() {
 
           <button
             type="button"
-            onClick={() => setActiveTab('oem')}
+            onClick={() => setActiveTab('sub_roles')}
             className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'oem'
+              activeTab === 'sub_roles'
                 ? 'bg-indigo-600 text-white shadow-sm'
                 : 'bg-white text-slate-600 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
             <Users className="h-4 w-4" />
-            <span>OEM Custom Roles</span>
+            <span>Sub Roles</span>
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                activeTab === 'oem'
+                activeTab === 'sub_roles'
                   ? 'bg-indigo-700 text-white'
                   : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
               }`}
             >
-              {oemRoles.length}
+              {subRoles.length}
             </span>
           </button>
         </div>
@@ -412,8 +414,8 @@ export default function RolesPage() {
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <SearchBar
             placeholder={
-              isSuperAdmin && activeTab === 'oem'
-                ? 'Search OEM roles by name, code, description...'
+              isSuperAdmin && activeTab === 'sub_roles'
+                ? 'Search sub roles by name, code, description...'
                 : 'Search roles by name, code, description...'
             }
             value={search}
@@ -421,16 +423,16 @@ export default function RolesPage() {
             className="max-w-md w-full"
           />
 
-          {isSuperAdmin && activeTab === 'oem' && oemCreators.length > 0 && (
+          {isSuperAdmin && activeTab === 'sub_roles' && subCreators.length > 0 && (
             <div className="flex items-center gap-2">
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <select
-                value={selectedOemCreator}
-                onChange={(e) => setSelectedOemCreator(e.target.value)}
+                value={selectedSubCreator}
+                onChange={(e) => setSelectedSubCreator(e.target.value)}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
-                <option value="all">All OEM Creators ({oemRoles.length} roles)</option>
-                {oemCreators.map((creator) => (
+                <option value="all">All Creators ({subRoles.length} roles)</option>
+                {subCreators.map((creator) => (
                   <option key={creator} value={creator}>
                     Creator: {creator}
                   </option>
@@ -490,10 +492,10 @@ export default function RolesPage() {
                             System
                           </span>
                         )}
-                        {role.creator && !role.is_super_admin_created && (
+                        {isSuperAdmin && role.creator && !role.is_super_admin_created && (
                           <span className="inline-flex items-center gap-1 rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 border border-indigo-200/60 dark:bg-indigo-950/50 dark:border-indigo-800/40 dark:text-indigo-400">
                             <Users className="h-2.5 w-2.5 text-indigo-500" />
-                            OEM: {role.creator.username}
+                            By: {role.creator.username}
                           </span>
                         )}
                       </div>
@@ -618,7 +620,7 @@ export default function RolesPage() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g., OEM_ADMIN"
+                    placeholder="e.g., SUB_ADMIN"
                     value={roleCode}
                     onChange={(e) => {
                       setRoleCode(e.target.value.toUpperCase().replace(/\s+/g, '_'));
@@ -658,7 +660,7 @@ export default function RolesPage() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g., OEM Administrator"
+                    placeholder="e.g., Store Administrator"
                     value={roleName}
                     onChange={(e) => {
                       setRoleName(e.target.value);

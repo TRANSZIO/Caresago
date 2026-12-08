@@ -30,16 +30,13 @@ export class RoleController {
 
       if (currentUserId) {
         const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(currentUserId);
-        if (!isSuperAdmin) {
-          const subordinateIds = await authorizationService.getSubordinateUserIds(currentUserId);
-          if (!role.created_by || !subordinateIds.includes(role.created_by)) {
-            return ApiResponse.error(
-              res,
-              ERROR_CODES.FORBIDDEN,
-              'Access denied: You can only view roles created within your organization.',
-              403
-            );
-          }
+        if (!isSuperAdmin && role.created_by !== currentUserId) {
+          return ApiResponse.error(
+            res,
+            ERROR_CODES.FORBIDDEN,
+            'Access denied: You can only view roles created by you.',
+            403
+          );
         }
       }
 
@@ -67,7 +64,19 @@ export class RoleController {
       const currentUserId = req.user!.id;
       const validated = createRoleSchema.parse(req.body);
       const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(currentUserId);
-      const effectiveCreatedBy = (isSuperAdmin && validated.created_by) ? validated.created_by : currentUserId;
+      let effectiveCreatedBy = currentUserId;
+      if (validated.created_by && validated.created_by !== currentUserId) {
+        if (isSuperAdmin || (await authorizationService.checkHierarchyAccess(currentUserId, validated.created_by))) {
+          effectiveCreatedBy = validated.created_by;
+        } else {
+          return ApiResponse.error(
+            res,
+            ERROR_CODES.FORBIDDEN,
+            'Access denied: Target user is not within your managed hierarchy.',
+            403
+          );
+        }
+      }
 
       const role = await roleService.createRole({
         ...validated,

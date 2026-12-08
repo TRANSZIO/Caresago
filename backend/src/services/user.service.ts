@@ -36,10 +36,14 @@ export class UserService {
   }) {
     // 1. Role Assignment Delegation Check
     if (params.role_ids && params.role_ids.length > 0) {
-      const roleCheck = await authorizationService.validateRoleAssignment(params.created_by, params.role_ids);
+      const roleCheck = await authorizationService.validateRoleAssignment(
+        params.created_by,
+        params.role_ids,
+        params.created_by
+      );
       if (!roleCheck.valid) {
         if (roleCheck.prohibitedRoles.length > 0) {
-          throw new Error(`Delegation Denied: You cannot assign global/system roles (${roleCheck.prohibitedRoles.join(', ')}).`);
+          throw new Error(`Delegation Denied: You cannot assign system or unassigned creator roles (${roleCheck.prohibitedRoles.join(', ')}).`);
         }
         throw new Error(
           `Delegation Denied: You cannot assign roles with permissions you do not personally possess (${roleCheck.unauthorizedPermissions.join(', ')}).`
@@ -201,10 +205,11 @@ export class UserService {
 
     // Update roles if provided
     if (data.role_ids) {
-      const roleCheck = await authorizationService.validateRoleAssignment(updatedBy, data.role_ids);
+      const targetOwnerId = existing.created_by || updatedBy;
+      const roleCheck = await authorizationService.validateRoleAssignment(updatedBy, data.role_ids, targetOwnerId);
       if (!roleCheck.valid) {
         if (roleCheck.prohibitedRoles.length > 0) {
-          throw new Error(`Delegation Denied: You cannot assign global/system roles (${roleCheck.prohibitedRoles.join(', ')}).`);
+          throw new Error(`Delegation Denied: You cannot assign system or external roles (${roleCheck.prohibitedRoles.join(', ')}).`);
         }
         throw new Error(
           `Delegation Denied: You cannot assign roles with permissions you do not personally possess (${roleCheck.unauthorizedPermissions.join(', ')}).`
@@ -319,9 +324,11 @@ export class UserService {
     skip: number;
     search?: string;
     status?: UserStatus;
+    role?: string;
     parentId?: number;
     directOnly?: boolean;
     requesterUserId?: number;
+    isSuperAdmin?: boolean;
     allowedUserIds?: number[];
   }) {
     const andConditions: any[] = [
@@ -345,12 +352,17 @@ export class UserService {
     if (params.parentId !== undefined) {
       if (params.parentId === 0) {
         if (params.requesterUserId) {
-          andConditions.push({
-            OR: [
-              { created_by: params.requesterUserId },
-              { created_by: null },
-            ],
-          });
+          andConditions.push({ id: { not: params.requesterUserId } });
+          if (params.isSuperAdmin) {
+            andConditions.push({
+              OR: [
+                { created_by: params.requesterUserId },
+                { created_by: null },
+              ],
+            });
+          } else {
+            andConditions.push({ created_by: params.requesterUserId });
+          }
         } else {
           andConditions.push({ created_by: null });
         }
@@ -359,11 +371,30 @@ export class UserService {
       }
     } else if (params.directOnly && params.requesterUserId) {
       andConditions.push({ created_by: params.requesterUserId });
+    } else if (!params.isSuperAdmin && params.requesterUserId) {
+      // Never include the logged-in non-superadmin user row itself in subordinate listings unless queried directly
+      andConditions.push({ id: { not: params.requesterUserId } });
     }
+
+    if (params.role && params.role !== 'ALL') {
+      andConditions.push({
+        user_roles: {
+          some: {
+            role: {
+              role_code: params.role,
+            },
+          },
+        },
+      });
+    }
+
+    const baseWhereWithoutStatus = { AND: [...andConditions] };
 
     if (params.status) {
       andConditions.push({ status: params.status });
     }
+
+    const where = { AND: andConditions };
 
     if (params.search && params.search.trim()) {
       const q = params.search.trim();
@@ -375,11 +406,17 @@ export class UserService {
           { employee_id: { contains: q } },
         ],
       });
+      baseWhereWithoutStatus.AND.push({
+        OR: [
+          { username: { contains: q } },
+          { email: { contains: q } },
+          { full_name: { contains: q } },
+          { employee_id: { contains: q } },
+        ],
+      });
     }
 
-    const where = { AND: andConditions };
-
-    const [items, total] = await Promise.all([
+    const [items, total, activeCount, inactiveCount] = await Promise.all([
       prisma.user.findMany({
         where,
         take: params.limit,
@@ -415,16 +452,58 @@ export class UserService {
         },
       }),
       prisma.user.count({ where }),
+      prisma.user.count({
+        where: {
+          AND: [...baseWhereWithoutStatus.AND, { status: UserStatus.ACTIVE }],
+        },
+      }),
+      prisma.user.count({
+        where: {
+          AND: [...baseWhereWithoutStatus.AND, { status: { not: UserStatus.ACTIVE } }],
+        },
+      }),
     ]);
 
+    const itemIds = items.map((u) => u.id);
+    const subCountMap = new Map<number, number>();
+    if (itemIds.length > 0) {
+      const subCounts = await prisma.user.groupBy({
+        by: ['created_by'],
+        where: {
+          deleted_at: null,
+          created_by: { in: itemIds },
+          username: { not: 'superadmin' },
+          user_roles: {
+            none: {
+              role: { role_code: 'SUPER_ADMIN' },
+            },
+          },
+        },
+        _count: { _all: true },
+      });
+      for (const row of subCounts) {
+        if (row.created_by !== null) {
+          subCountMap.set(row.created_by, row._count._all);
+        }
+      }
+    }
+
     const formatted = items.map((u) => {
-      const hasRoleCreate = u.user_roles.some((ur) =>
+      const hasRoleUserCreate = u.user_roles.some((ur) =>
         ur.role.permissions.some((rp) => rp.permission.permission_code === 'USER_CREATE')
       );
-      const hasDirectCreate = u.user_permissions.some(
+      const hasDirectUserCreate = u.user_permissions.some(
         (up) => up.permission.permission_code === 'USER_CREATE'
       );
-      const can_create_users = hasRoleCreate || hasDirectCreate;
+      const can_create_users = hasRoleUserCreate || hasDirectUserCreate;
+
+      const hasRoleCreatePerm = u.user_roles.some((ur) =>
+        ur.role.permissions.some((rp) => rp.permission.permission_code === 'ROLE_CREATE')
+      );
+      const hasDirectRoleCreatePerm = u.user_permissions.some(
+        (up) => up.permission.permission_code === 'ROLE_CREATE'
+      );
+      const can_create_roles = hasRoleCreatePerm || hasDirectRoleCreatePerm;
 
       return {
         id: u.id,
@@ -444,11 +523,20 @@ export class UserService {
         role_names: u.user_roles.map((ur) => ur.role.role_name),
         parent: null,
         can_create_users,
-        subordinates_count: 0,
+        can_create_roles,
+        subordinates_count: subCountMap.get(u.id) || 0,
       };
     });
 
-    return { items: formatted, total };
+    return {
+      items: formatted,
+      total,
+      summary: {
+        total,
+        active: activeCount,
+        inactive: inactiveCount,
+      },
+    };
   }
 
   async getUserById(userId: number) {
@@ -509,6 +597,8 @@ export class UserService {
       roles: user.user_roles.map((ur) => ur.role.role_code),
       permissions: effectivePermissions,
       direct_permissions: user.user_permissions,
+      can_create_users: effectivePermissions.includes('USER_CREATE'),
+      can_create_roles: effectivePermissions.includes('ROLE_CREATE'),
     };
   }
 
@@ -613,10 +703,18 @@ export class UserService {
       throw new Error('Access denied: User is not within your managed accounts.');
     }
 
-    const roleCheck = await authorizationService.validateRoleAssignment(params.assigned_by, [params.role_id]);
+    const targetUser = await prisma.user.findUnique({
+      where: { id: params.user_id },
+      select: { created_by: true },
+    });
+    const roleCheck = await authorizationService.validateRoleAssignment(
+      params.assigned_by,
+      [params.role_id],
+      targetUser?.created_by || params.assigned_by
+    );
     if (!roleCheck.valid) {
       if (roleCheck.prohibitedRoles.length > 0) {
-        throw new Error(`Delegation Denied: You cannot assign global/system roles (${roleCheck.prohibitedRoles.join(', ')}).`);
+        throw new Error(`Delegation Denied: You cannot assign system or external roles (${roleCheck.prohibitedRoles.join(', ')}).`);
       }
       throw new Error(
         `Delegation Denied: You cannot assign roles with permissions you do not personally possess (${roleCheck.unauthorizedPermissions.join(', ')}).`

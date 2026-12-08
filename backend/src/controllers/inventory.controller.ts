@@ -57,7 +57,8 @@ export class InventoryController {
   static async refillAllSprings(req: AuthenticatedRequest, res: Response) {
     try {
       const machineId = parseInt(req.params.machineId as string, 10);
-      const result = await inventoryService.refillAllMachineSprings(machineId, req.user!.id);
+      const items = Array.isArray(req.body?.items) ? req.body.items : undefined;
+      const result = await inventoryService.refillAllMachineSprings(machineId, items, req.user!.id);
       return res.status(200).json({ success: true, data: result });
     } catch (error: any) {
       return res.status(400).json({ success: false, message: error.message });

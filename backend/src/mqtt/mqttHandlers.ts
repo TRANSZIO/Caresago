@@ -165,13 +165,13 @@ async function processPacketForMachine(
       },
     });
 
-    // Seed default 4 springs matching [ [1, 152, 5, 1, 5], ... ]
+    // Seed default 4 springs disabled until a product is configured
     await prisma.machineSpring.createMany({
       data: [
-        { machine_id: machine.id, spring_number: 1, capacity: 5, current_stock: 5, item_number: 1, price: 5 },
-        { machine_id: machine.id, spring_number: 2, capacity: 5, current_stock: 5, item_number: 2, price: 5 },
-        { machine_id: machine.id, spring_number: 3, capacity: 5, current_stock: 5, item_number: 3, price: 5 },
-        { machine_id: machine.id, spring_number: 4, capacity: 5, current_stock: 5, item_number: 4, price: 5 },
+        { machine_id: machine.id, spring_number: 1, is_enabled: false, capacity: 5, current_stock: 0, item_number: 1, price: 0, status: 'DISABLED' },
+        { machine_id: machine.id, spring_number: 2, is_enabled: false, capacity: 5, current_stock: 0, item_number: 2, price: 0, status: 'DISABLED' },
+        { machine_id: machine.id, spring_number: 3, is_enabled: false, capacity: 5, current_stock: 0, item_number: 3, price: 0, status: 'DISABLED' },
+        { machine_id: machine.id, spring_number: 4, is_enabled: false, capacity: 5, current_stock: 0, item_number: 4, price: 0, status: 'DISABLED' },
       ],
     });
 
@@ -270,16 +270,52 @@ async function handleHeartbeatPacket(
 
   console.log(`💓 [MQTT] [Heartbeat] Heartbeat received from ${machineId}: ONLINE (Status: ${statusVal})`);
 
+  const now = new Date();
+  const nowMs = now.getTime();
+  const [machineRow, existingHb] = await Promise.all([
+    prisma.machine.findUnique({ where: { id: machineDbId }, select: { created_at: true } }),
+    prisma.machineHeartbeat.findUnique({ where: { machine_id: machineDbId } }),
+  ]);
+
+  let connectedSeconds = existingHb?.connected_seconds ?? 0;
+  let disconnectedSeconds = existingHb?.disconnected_seconds ?? 0;
+
+  if (!existingHb) {
+    const baseline = machineRow?.created_at ? new Date(machineRow.created_at).getTime() : nowMs;
+    disconnectedSeconds += Math.max(0, Math.floor((nowMs - baseline) / 1000));
+  } else if (existingHb.live_status === 'ONLINE') {
+    const prevAnchor = new Date(existingHb.status_since ?? existingHb.last_ping).getTime();
+    connectedSeconds += Math.max(0, Math.floor((nowMs - prevAnchor) / 1000));
+  } else {
+    const prevAnchor = new Date(existingHb.status_since ?? existingHb.last_ping).getTime();
+    disconnectedSeconds += Math.max(0, Math.floor((nowMs - prevAnchor) / 1000));
+  }
+
   // ONLY HEARTBEAT marks the machine as ONLINE and updates last_heartbeat
   await prisma.machine.update({
     where: { id: machineDbId },
-    data: { status: 'ONLINE', last_heartbeat: new Date() },
+    data: { status: 'ONLINE', last_heartbeat: now },
   });
 
   await prisma.machineHeartbeat.upsert({
     where: { machine_id: machineDbId },
-    update: { live_status: 'ONLINE', last_ping: new Date(), raw_payload: decoded as any },
-    create: { machine_id: machineDbId, live_status: 'ONLINE', last_ping: new Date(), raw_payload: decoded as any },
+    update: {
+      live_status: 'ONLINE',
+      last_ping: now,
+      status_since: now,
+      connected_seconds: connectedSeconds,
+      disconnected_seconds: disconnectedSeconds,
+      raw_payload: decoded as any,
+    },
+    create: {
+      machine_id: machineDbId,
+      live_status: 'ONLINE',
+      last_ping: now,
+      status_since: now,
+      connected_seconds: connectedSeconds,
+      disconnected_seconds: disconnectedSeconds,
+      raw_payload: decoded as any,
+    },
   });
 
   eventPublisher.publish({
@@ -287,8 +323,8 @@ async function handleHeartbeatPacket(
     entity: 'MACHINE',
     entity_id: machineDbId,
     version: 1,
-    timestamp: new Date().toISOString(),
-    data: { machineId, status: 'ONLINE', time: new Date() },
+    timestamp: now.toISOString(),
+    data: { machineId, status: 'ONLINE', time: now },
   });
 }
 
@@ -373,9 +409,7 @@ async function handleInventoryTelemetry(
       await prisma.machineSpring.update({
         where: { id: existingSpring.id },
         data: {
-          capacity: stock > 0 ? stock : existingSpring.capacity,
           current_stock: stock,
-          status: stock > 0 ? 'READY' : 'EMPTY',
         },
       });
     }
@@ -839,7 +873,16 @@ async function handleDispenseFeedback(
       } else {
         const orderVal = Number(packet['1007'] ?? data['1007'] ?? 5);
         const payCat = Number(packet['1005'] ?? data['1005'] ?? 1);
-        const method = payCat === 1 ? 'COIN' : payCat === 2 ? 'CASH' : payCat === 5 ? 'RFID' : 'UPI';
+        const method =
+          payCat === 1
+            ? 'COIN'
+            : payCat === 2
+              ? 'CASH'
+              : payCat === 5
+                ? 'RFID'
+                : payCat === 152 || payCat === 153 || payCat === 0
+                  ? 'FREE'
+                  : 'UPI';
         await prisma.machineTransaction.create({
           data: {
             machine_id: machineDbId,
@@ -873,13 +916,57 @@ async function handleDispenseFeedback(
         where: { transaction_id: txnId },
       });
 
-      const refundAmount = existingTxn ? Number(existingTxn.amount) : Number(packet['1007'] ?? data['1007'] ?? 0);
+      const orderVal = Number(packet['1007'] ?? data['1007'] ?? 0);
+      const payCat = Number(packet['1005'] ?? data['1005'] ?? 1);
+      const fallbackMethod =
+        payCat === 1
+          ? 'COIN'
+          : payCat === 2
+            ? 'CASH'
+            : payCat === 5
+              ? 'RFID'
+              : payCat === 152 || payCat === 153 || payCat === 0
+                ? 'FREE'
+                : 'UPI';
+      const resolvedPayType = existingTxn?.payment_type || fallbackMethod;
+      const refundAmount = existingTxn ? Number(existingTxn.amount) : orderVal;
       const failureReason = String(data.error_info || data.reason || `Dispense Failed on Machine (Status Code: ${rawStatus})`);
 
-      // Trigger multi-tenant automated refund via gateway
-      refundService.triggerPhonePeRefund(txnId, refundAmount, failureReason).catch((err: any) => {
-        console.error(`[AUTO REFUND TRIGGER ERROR] for ${txnId}:`, err.message);
-      });
+      if (!existingTxn) {
+        await prisma.machineTransaction.create({
+          data: {
+            machine_id: machineDbId,
+            vendor_id: vendorId,
+            transaction_id: txnId,
+            amount: refundAmount,
+            payment_type: resolvedPayType,
+            payment_category: payCat,
+            spring_number: resolvedSpring?.spring_number ?? (dispensedSpringNo && dispensedSpringNo >= 1 ? dispensedSpringNo : null),
+            item_number: resolvedSpring?.item_number ?? parsedItemNo ?? null,
+            product_id: resolvedSpring?.product_id ?? null,
+            vending_status: 'DISPENSE_FAILED',
+            status: 'FAILED',
+            error_reason: failureReason,
+            timestamp: new Date(),
+          },
+        });
+      }
+
+      if (resolvedPayType.toUpperCase().includes('UPI') && refundAmount > 0) {
+        // Trigger multi-tenant automated refund via gateway for paid UPI transactions
+        refundService.triggerPhonePeRefund(txnId, refundAmount, failureReason).catch((err: any) => {
+          console.error(`[AUTO REFUND TRIGGER ERROR] for ${txnId}:`, err.message);
+        });
+      } else if (existingTxn) {
+        await prisma.machineTransaction.update({
+          where: { transaction_id: txnId },
+          data: {
+            status: 'FAILED',
+            vending_status: 'DISPENSE_FAILED',
+            error_reason: failureReason,
+          },
+        });
+      }
 
       // Automatically log active machine error
       const errRecord = await prisma.machineError.create({
@@ -1101,13 +1188,14 @@ export interface SingleSpringMqttPayload {
   spring_number: number;
   is_enabled: boolean;
   current_stock: number;
+  low_stock?: number;
   item_number: number;
   price: number | string;
 }
 
 /**
  * Publishes ONLY ONE updated spiral's configuration (Model 4 / Tag 1024) as its own JSON message.
- * Used when saving/creating/refilling/deleting a single spiral so the entire spring array is NOT sent.
+ * Used when saving/creating/deleting a single spiral so the entire spring array is NOT sent.
  */
 export async function publishSingleSpringConfig(
   machineDbId: number,
@@ -1133,7 +1221,10 @@ export async function publishSingleSpringConfig(
           spring.is_enabled ? 152 : 153,
           spring.current_stock ?? 0,
           spring.item_number ?? spring.spring_number,
-          Number(spring.price) || 5,
+          spring.price !== undefined && spring.price !== null && !isNaN(Number(spring.price))
+            ? Number(spring.price)
+            : 0,
+          spring.low_stock ?? 2,
         ],
       ],
     },
@@ -1144,6 +1235,38 @@ export async function publishSingleSpringConfig(
   console.log(`📤 [MQTT] [Model 4] Published Single Spiral #${spring.spring_number} Config (1024) to ${pubTopic}`);
 }
 
+/**
+ * Publishes Inventory Refill JSON (Topic 1509 / Tag 1053) containing only [spring_number, target_stock] pairs.
+ * Single spiral refill sends 1 tuple; Refill All sends all enabled/requested spiral tuples.
+ */
+export async function publishInventoryRefill(
+  machineDbId: number,
+  machineId: string,
+  vendorId: string,
+  items: Array<{ spring_number: number; current_stock: number }>
+) {
+  const machine = await prisma.machine.findUnique({
+    where: { id: machineDbId },
+    select: { machine_type: true },
+  });
+  if (!machine) return;
+
+  const payload = {
+    '1002': vendorId,
+    '1001': machineId,
+    '1004': machine.machine_type || 'VNDUPI',
+    '1003': '1509',
+    '1053': items.map((item) => [item.spring_number, item.current_stock]),
+  };
+
+  const pubTopic = `caresago/vmcsub/${machineId}`;
+  await mqttService.publish(pubTopic, JSON.stringify(payload));
+  console.log(
+    `📤 [MQTT] Published Inventory Refill (1509 / 1053) to ${pubTopic}:`,
+    JSON.stringify(payload['1053'])
+  );
+}
+
 export async function publishConfigModel4_Springs(
   machineDbId: number,
   machineId: string,
@@ -1152,7 +1275,12 @@ export async function publishConfigModel4_Springs(
 ) {
   const machine = await prisma.machine.findUnique({
     where: { id: machineDbId },
-    include: { springs: { orderBy: { spring_number: 'asc' } } },
+    include: {
+      springs: {
+        orderBy: { spring_number: 'asc' },
+        include: { product: { select: { price: true } } },
+      },
+    },
   });
   if (!machine) return;
 
@@ -1161,18 +1289,26 @@ export async function publishConfigModel4_Springs(
   );
 
   const springConf = sourceSprings.length > 0
-    ? sourceSprings.map((s) => [
-        s.spring_number,
-        s.is_enabled ? 152 : 153,
-        s.current_stock ?? 5,
-        s.item_number ?? s.spring_number,
-        Number(s.price) || 5,
-      ])
+    ? sourceSprings.map((s) => {
+        const rawPrice = (s as any).product?.price ?? s.price;
+        const resolvedPrice =
+          rawPrice !== undefined && rawPrice !== null && !isNaN(Number(rawPrice))
+            ? Number(rawPrice)
+            : 0;
+        return [
+          s.spring_number,
+          s.is_enabled ? 152 : 153,
+          s.current_stock ?? 0,
+          s.item_number ?? s.spring_number,
+          resolvedPrice,
+          s.low_stock ?? 2,
+        ];
+      })
     : [
-        [1, 152, 5, 1, 5],
-        [2, 152, 5, 1, 5],
-        [3, 152, 5, 1, 5],
-        [4, 152, 5, 1, 5],
+        [1, 153, 0, 1, 0, 2],
+        [2, 153, 0, 2, 0, 2],
+        [3, 153, 0, 3, 0, 2],
+        [4, 153, 0, 4, 0, 2],
       ];
 
   const payload = {
@@ -1221,7 +1357,13 @@ export async function publishMachineConfiguration(
   // Otherwise, FULL Combined Config (for Boot / initial synchronization)
   const machine = await prisma.machine.findUnique({
     where: { id: machineDbId },
-    include: { config: true, springs: { orderBy: { spring_number: 'asc' } } },
+    include: {
+      config: true,
+      springs: {
+        orderBy: { spring_number: 'asc' },
+        include: { product: { select: { price: true } } },
+      },
+    },
   });
 
   if (!machine) return;
@@ -1257,18 +1399,26 @@ export async function publishMachineConfiguration(
 
   const validSprings = machine.springs.filter((s) => s.spring_number >= 1);
   const springConf = validSprings.length > 0
-    ? validSprings.map((s) => [
-        s.spring_number,
-        s.is_enabled ? 152 : 153,
-        s.current_stock ?? 5,
-        s.item_number ?? s.spring_number,
-        Number(s.price) || 5,
-      ])
+    ? validSprings.map((s) => {
+        const rawPrice = s.product?.price ?? s.price;
+        const resolvedPrice =
+          rawPrice !== undefined && rawPrice !== null && !isNaN(Number(rawPrice))
+            ? Number(rawPrice)
+            : 0;
+        return [
+          s.spring_number,
+          s.is_enabled ? 152 : 153,
+          s.current_stock ?? 0,
+          s.item_number ?? s.spring_number,
+          resolvedPrice,
+          s.low_stock ?? 2,
+        ];
+      })
     : [
-        [1, 152, 5, 1, 5],
-        [2, 152, 5, 1, 5],
-        [3, 152, 5, 1, 5],
-        [4, 152, 5, 1, 5],
+        [1, 153, 0, 1, 0, 2],
+        [2, 153, 0, 2, 0, 2],
+        [3, 153, 0, 3, 0, 2],
+        [4, 153, 0, 4, 0, 2],
       ];
 
   const configPayload = {
@@ -1359,27 +1509,57 @@ export function startHeartbeatWatchdog(checkIntervalMs = 5000) {
           status: true,
           last_heartbeat: true,
           config: { select: { heartbeat_time: true } },
+          heartbeats: {
+            select: {
+              id: true,
+              last_ping: true,
+              status_since: true,
+              connected_seconds: true,
+              disconnected_seconds: true,
+            },
+          },
         },
       });
 
-      const nowMs = Date.now();
+      const now = new Date();
+      const nowMs = now.getTime();
       for (const m of onlineMachines) {
         if (!isMachineHeartbeatOnline(m, nowMs)) {
           const timeoutSec = Math.round(getHeartbeatTimeoutMs(m.config?.heartbeat_time) / 1000);
+          const prevAnchor = m.heartbeats?.status_since
+            ? new Date(m.heartbeats.status_since).getTime()
+            : m.heartbeats?.last_ping
+              ? new Date(m.heartbeats.last_ping).getTime()
+              : nowMs;
+          const elapsedConnected = Math.max(0, Math.floor((nowMs - prevAnchor) / 1000));
+          const nextConnected = (m.heartbeats?.connected_seconds ?? 0) + elapsedConnected;
+
           await prisma.machine.update({
             where: { id: m.id },
             data: { status: 'OFFLINE' },
           });
-          await prisma.machineHeartbeat.updateMany({
+          await prisma.machineHeartbeat.upsert({
             where: { machine_id: m.id },
-            data: { live_status: 'OFFLINE' },
+            update: {
+              live_status: 'OFFLINE',
+              status_since: now,
+              connected_seconds: nextConnected,
+            },
+            create: {
+              machine_id: m.id,
+              live_status: 'OFFLINE',
+              last_ping: m.last_heartbeat ?? now,
+              status_since: now,
+              connected_seconds: nextConnected,
+              disconnected_seconds: 0,
+            },
           });
           eventPublisher.publish({
             event: REALTIME_EVENTS.MACHINE_STATUS_CHANGED,
             entity: 'MACHINE',
             entity_id: m.id,
             version: 1,
-            timestamp: new Date().toISOString(),
+            timestamp: now.toISOString(),
             data: { machineId: m.machine_id, status: 'OFFLINE', reason: `No heartbeat within ${timeoutSec}s` },
           });
           console.log(`⏱️ [Heartbeat Watchdog] Machine ${m.machine_id} marked OFFLINE (exceeded ${timeoutSec}s window).`);

@@ -7,6 +7,7 @@ export const userService = {
     limit?: number;
     search?: string;
     status?: string;
+    role?: string;
     parent_id?: number;
     direct?: boolean;
   }): Promise<{
@@ -18,6 +19,11 @@ export const userService = {
       totalPages: number;
       hasNext: boolean;
       hasPrev: boolean;
+    };
+    summary?: {
+      total: number;
+      active: number;
+      inactive: number;
     };
     total?: number;
   }> {

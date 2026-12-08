@@ -10,7 +10,6 @@ import { MachineErrorItem } from '../../types/vending';
 import {
   AlertTriangle,
   RefreshCw,
-  Cpu,
   Filter,
   CheckCircle2,
   XCircle,

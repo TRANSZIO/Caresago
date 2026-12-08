@@ -4,6 +4,7 @@ import fs from 'fs';
 import { AuthenticatedRequest } from '../types/auth';
 import { productService } from '../services/product.service';
 import { authorizationService } from '../services/authorization.service';
+import { buildUploadPublicUrl } from '../utils/upload-url';
 
 export class ProductController {
   static async uploadProductImage(req: AuthenticatedRequest, res: Response) {
@@ -43,15 +44,13 @@ export class ProductController {
 
       await fs.promises.writeFile(filePath, buffer);
 
-      const host = req.get('host') || 'localhost:5000';
-      const protocol = req.protocol === 'https' ? 'https' : 'http';
-      const publicUrl = `${protocol}://${host}/uploads/products/${cleanFilename}`;
+      const { url: publicUrl, relativePath } = buildUploadPublicUrl(req, 'products', cleanFilename);
 
       return res.status(200).json({
         success: true,
         data: {
           url: publicUrl,
-          relative_path: `/uploads/products/${cleanFilename}`,
+          relative_path: relativePath,
           filename: cleanFilename,
           size_bytes: buffer.length,
           format: 'webp',

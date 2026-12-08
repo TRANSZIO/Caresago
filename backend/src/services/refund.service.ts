@@ -70,10 +70,15 @@ export class RefundService {
 
       const normalizedStatus = String(tx.status || '').toUpperCase();
 
-      // 2. Abort if already refunded
-      if (normalizedStatus === 'REFUNDED' && Number(tx.refund_amount) > 0) {
-        console.log(`[REFUND ABORT] Transaction ${originalTxId} is already refunded. Aborting.`);
-        return { success: true, message: 'Transaction has already been refunded.' };
+      // 2. Abort if already refunded or refund initiated
+      if (
+        (normalizedStatus === 'REFUNDED' ||
+          normalizedStatus === 'REFUND_SUCCESS' ||
+          normalizedStatus === 'REFUND_INITIATED') &&
+        Number(tx.refund_amount) > 0
+      ) {
+        console.log(`[REFUND ABORT] Transaction ${originalTxId} already has status ${normalizedStatus}. Aborting.`);
+        return { success: true, message: 'Refund already initiated or completed for this transaction.' };
       }
 
       const machine = tx.machine;
@@ -133,11 +138,11 @@ export class RefundService {
       const sha256Hash = crypto.createHash('sha256').update(stringToSign).digest('hex');
       const xVerify = `${sha256Hash}###${saltIndex}`;
 
-      // Update transaction status in DB
+      // Mark refund initiated before dispatching CPIP / PhonePe request
       await prisma.machineTransaction.update({
         where: { transaction_id: originalTxId },
         data: {
-          status: 'REFUNDED',
+          status: 'REFUND_INITIATED',
           vending_status: 'DISPENSE_FAILED',
           refund_amount: amountRupees,
           error_reason: reason,
@@ -155,7 +160,7 @@ export class RefundService {
           txnId: originalTxId,
           isSuccess: false,
           machineId: machine?.machine_id,
-          status: 'REFUNDED',
+          status: 'REFUND_INITIATED',
           vending_status: 'DISPENSE_FAILED',
           refund_amount: amountRupees,
           error_reason: reason,
@@ -192,14 +197,42 @@ export class RefundService {
 
         console.log(`[REFUND CPIP RESPONSE] (HTTP ${response.status}):`, JSON.stringify(responseData));
 
-        const completedCodes = ['SUCCESS', 'PAYMENT_SUCCESS', 'REFUND_SUCCESS', 'COMPLETED', '200'];
-        const respCode = String(responseData?.code || responseData?.status || '').toUpperCase();
-        const isAccepted = response.ok || completedCodes.includes(respCode) || responseData?.success === true;
+        const immediateSuccessCodes = ['PAYMENT_SUCCESS', 'REFUND_SUCCESS', 'COMPLETED'];
+        const respCode = String(responseData?.code || responseData?.data?.state || responseData?.status || '').toUpperCase();
+        const isImmediateSuccess = immediateSuccessCodes.includes(respCode);
+        const isAccepted = response.ok || isImmediateSuccess || respCode === 'PAYMENT_PENDING' || respCode === 'REFUND_INITIATED' || respCode === 'SUCCESS' || responseData?.success === true;
+
+        if (isImmediateSuccess) {
+          await prisma.machineTransaction.update({
+            where: { transaction_id: originalTxId },
+            data: { status: 'REFUNDED' },
+          });
+          eventPublisher.publish({
+            event: REALTIME_EVENTS.TRANSACTION_UPDATED,
+            entity: 'TRANSACTION',
+            entity_id: originalTxId,
+            version: 1,
+            timestamp: new Date().toISOString(),
+            data: {
+              txnId: originalTxId,
+              machineId: machine?.machine_id,
+              status: 'REFUNDED',
+              vending_status: 'DISPENSE_FAILED',
+              refund_amount: amountRupees,
+            },
+          });
+          console.log(`✅ [REFUND SUCCESS] Refund completed by gateway for ${originalTxId}. Refund Tx: ${refundTxId}`);
+          return { success: true, message: 'Refund completed successfully', refundTxId };
+        }
 
         if (isAccepted) {
-          console.log(`✅ [REFUND SUCCESS] Refund accepted by gateway for ${originalTxId}. Refund Tx: ${refundTxId}`);
+          console.log(`🔄 [REFUND INITIATED] Refund accepted by gateway (awaiting callback) for ${originalTxId}. Refund Tx: ${refundTxId}`);
           return { success: true, message: 'Refund initiated successfully', refundTxId };
         } else {
+          await prisma.machineTransaction.update({
+            where: { transaction_id: originalTxId },
+            data: { status: 'REFUND_FAILED' },
+          });
           console.warn(`⚠️ [REFUND GATEWAY NOTE] Gateway returned non-success:`, responseData);
           return { success: false, message: responseData?.message || 'Refund rejected by gateway' };
         }

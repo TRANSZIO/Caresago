@@ -2,8 +2,12 @@ import { apiClient } from '../lib/axios';
 import { PaymentConfigItem } from '../types/payment';
 
 export const paymentService = {
-  async listPaymentConfigs(): Promise<PaymentConfigItem[]> {
-    const res = await apiClient.get('/payment-config');
+  async listPaymentConfigs(params?: {
+    mine?: boolean;
+    user_id?: number;
+    machine_id?: number;
+  }): Promise<PaymentConfigItem[]> {
+    const res = await apiClient.get('/payment-config', { params });
     return res.data.data;
   },
 

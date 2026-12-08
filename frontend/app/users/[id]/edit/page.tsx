@@ -74,10 +74,15 @@ export default function EditUserPage() {
     queryFn: () => userService.listUsers({ limit: 500 }),
   });
 
-  // Fetch Available Operational Roles
+  // Fetch Available Operational Roles scoped strictly to the target user's creator
   const { data: roles = [] } = useQuery<RoleItem[]>({
-    queryKey: ['roles'],
-    queryFn: () => roleService.listRoles(),
+    queryKey: ['roles-for-user-edit', userId, user?.created_by],
+    queryFn: () =>
+      roleService.listRoles({
+        scope: 'assignable',
+        parent_id: user?.created_by || undefined,
+      }),
+    enabled: Boolean(user),
   });
 
   const operationalRoles = useMemo(() => {

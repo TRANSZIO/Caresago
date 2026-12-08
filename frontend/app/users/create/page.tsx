@@ -143,19 +143,22 @@ function CreateUserContent() {
     return hasPermission(PERMISSIONS.ROLE_CREATE);
   }, [parentId, parentUser, hasPermission]);
 
+  const targetCreatorId = parentId || currentAuthUser?.id;
+
   const operationalRoles = useMemo(() => {
     return roles.filter((r) => {
       // Exclude root SUPER_ADMIN role itself (never assignable to regular users)
       if (r.role_code === 'SUPER_ADMIN' || r.role_name === 'SUPER_ADMIN') {
         return false;
       }
-      // If creating a sub-user, NEVER show roles created by Super Admin (like OEM_OWNER)
-      if (isSubUserCreate && r.is_super_admin_created) {
-        return false;
+      // If creating a sub-user, ONLY show roles created by the target creator (never parent/Super Admin preview roles)
+      if (isSubUserCreate) {
+        if (r.is_super_admin_created || r.is_system_role) return false;
+        if (targetCreatorId && r.created_by !== targetCreatorId) return false;
       }
       return true;
     });
-  }, [roles, isSubUserCreate]);
+  }, [roles, isSubUserCreate, targetCreatorId]);
 
   const existingUsers: UserItem[] = useMemo(() => {
     return usersData?.items || [];
@@ -271,8 +274,8 @@ function CreateUserContent() {
     if (isTargetRoleCreator && operationalRoles.length === 0) {
       setFormError(
         parentUser
-          ? `An OEM-created role is required for sub-users under ${parentUser.full_name || parentUser.username}. Please create a custom role under this OEM first.`
-          : 'You must create a custom role before onboarding users.'
+          ? `A role created by ${parentUser.full_name || parentUser.username} is required for sub-users. Please create a role under this user first.`
+          : 'You must create a role before onboarding users.'
       );
       return;
     }
@@ -626,7 +629,7 @@ function CreateUserContent() {
                     </label>
                     <div className="flex items-center gap-3">
                       <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        {isSubUserCreate ? '(OEM Custom Roles)' : '(Standard System Roles)'}
+                        {isSubUserCreate ? '(Created Sub-Roles)' : '(Platform Roles)'}
                       </span>
                       {(hasPermission(PERMISSIONS.ROLE_CREATE) || isTargetRoleCreator) && (
                         <Link
@@ -646,12 +649,12 @@ function CreateUserContent() {
                         <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                         <div>
                           <p className="font-semibold text-slate-800 dark:text-slate-200">
-                            No OEM-Created Roles Found
+                            No Created Roles Found
                           </p>
                           <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
                             {parentUser
-                              ? `Sub-users under ${parentUser.full_name || parentUser.username} must be assigned custom roles created for this user/OEM. No roles have been created yet.`
-                              : 'Sub-users must be assigned custom roles created for your organization. No roles have been created yet.'}
+                              ? `Sub-users under ${parentUser.full_name || parentUser.username} must be assigned roles created by ${parentUser.full_name || parentUser.username}. No roles have been created yet.`
+                              : 'Sub-users must be assigned roles created by you. No roles have been created yet.'}
                           </p>
                         </div>
                       </div>
@@ -662,7 +665,7 @@ function CreateUserContent() {
                             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-amber-700 transition"
                           >
                             <Plus className="h-3.5 w-3.5" />
-                            <span>Create Role in OEM First</span>
+                            <span>Create Role First</span>
                           </Link>
                         </div>
                       )}
@@ -690,11 +693,11 @@ function CreateUserContent() {
                     <option value="">
                       {operationalRoles.length === 0
                         ? isSubUserCreate
-                          ? 'No OEM role available — please create a role first'
+                          ? 'No created role available — please create a role first'
                           : 'No assignable roles found'
                         : isSubUserCreate
-                        ? 'Select an OEM-created role...'
-                        : 'Select a system role...'}
+                        ? 'Select a created role...'
+                        : 'Select a platform role...'}
                     </option>
                     {operationalRoles.map((r) => (
                       <option key={r.id} value={r.id}>

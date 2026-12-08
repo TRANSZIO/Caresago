@@ -8,6 +8,7 @@ import { AppLayout } from '../../../../components/layout/AppLayout';
 import { PageBreadcrumbs } from '../../../../components/common/PageBreadcrumbs';
 import { vendingService } from '../../../../services/vending.service';
 import { convertFileToWebPBase64 } from '../../../../lib/image-compress';
+import { resolveMediaUrl } from '../../../../lib/media';
 import { useAuth } from '../../../../providers/AuthProvider';
 import { usePermission } from '../../../../hooks/usePermission';
 import { PERMISSIONS } from '../../../../lib/constants';
@@ -19,7 +20,6 @@ import {
   FileText,
   Lock,
   RefreshCw,
-  Cpu,
   Edit,
   Tag,
   Upload,
@@ -382,7 +382,7 @@ export default function EditProductPage() {
                 {/* Category Selection */}
                 <div>
                   <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                    Category Taxonomy
+                    Category
                   </label>
                   <select
                     value={category}
@@ -410,9 +410,8 @@ export default function EditProductPage() {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs text-slate-700 dark:text-slate-300 font-bold">
-                      Default Price (₹)
+                      Price (₹)
                     </label>
-                    <span className="text-[11px] text-slate-400">Can be customized per spiral</span>
                   </div>
                   <div className="relative">
                     <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">
@@ -448,28 +447,21 @@ export default function EditProductPage() {
               <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
                   <Sliders className="h-4 w-4 text-teal-500" />
-                  Catalog Availability
+                  Product Availability
                 </h3>
 
                 <div>
                   <label className="block text-xs text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                    Catalog Status
+                    Status
                   </label>
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value as 'ACTIVE' | 'INACTIVE')}
                     className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold text-xs"
                   >
-                    <option value="ACTIVE">ACTIVE (Available for Machine Inventory)</option>
-                    <option value="INACTIVE">INACTIVE (Archived from new assignments)</option>
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="INACTIVE">INACTIVE</option>
                   </select>
-                </div>
-
-                <div className="p-4 rounded-xl bg-teal-50/50 dark:bg-teal-950/20 border border-teal-200/60 dark:border-teal-900/40 flex items-start gap-3 text-[11px] text-teal-800 dark:text-teal-300">
-                  <Info className="h-4 w-4 shrink-0 mt-0.5 text-teal-600 dark:text-teal-400" />
-                  <span>
-                    <strong>Dynamic Machine Pricing:</strong> Vending machine prices for this product are configured per physical spring coil slot on each machine to support location-based price variation.
-                  </span>
                 </div>
               </div>
             </div>
@@ -481,7 +473,7 @@ export default function EditProductPage() {
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <ImageIcon className="h-4 w-4 text-teal-500" />
-                    Product Artwork
+                    Product Image
                   </h3>
                   <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-bold">
                     <button
@@ -550,7 +542,7 @@ export default function EditProductPage() {
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-14 h-14 rounded-lg bg-slate-200 dark:bg-slate-700 overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700">
                             <img
-                              src={imageUrl}
+                              src={resolveMediaUrl(imageUrl)}
                               alt="Product Preview"
                               className="w-full h-full object-cover"
                             />
@@ -622,7 +614,7 @@ export default function EditProductPage() {
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <Eye className="h-4 w-4 text-teal-500" />
-                    Live Touchscreen Preview
+                    Live Preview
                   </h3>
                   <span className="text-[10px] text-slate-400 font-mono">1:1 Card Ratio</span>
                 </div>
@@ -631,7 +623,7 @@ export default function EditProductPage() {
                   <div className="w-28 h-28 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden mb-3 shadow-sm">
                     {imageUrl ? (
                       <img
-                        src={imageUrl}
+                        src={resolveMediaUrl(imageUrl)}
                         alt="Preview"
                         className="w-full h-full object-cover"
                       />
@@ -641,7 +633,7 @@ export default function EditProductPage() {
                   </div>
 
                   <span className="font-bold text-sm text-slate-900 dark:text-white truncate max-w-full">
-                    {name || 'Product Friendly Name'}
+                    {name || 'Product Name'}
                   </span>
 
                   <div className="flex items-center gap-1.5 mt-1.5 flex-wrap justify-center">
@@ -654,8 +646,8 @@ export default function EditProductPage() {
                   </div>
 
                   <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 w-full flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Coil Pricing</span>
-                    <span className="font-bold text-teal-600 dark:text-teal-400">Set per machine</span>
+                    <span className="text-slate-400">Default Price</span>
+                    <span className="font-bold text-teal-600 dark:text-teal-400">₹{defaultPrice !== '' ? defaultPrice : 0}</span>
                   </div>
                 </div>
               </div>

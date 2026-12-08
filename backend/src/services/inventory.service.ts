@@ -4,7 +4,7 @@ import { REALTIME_EVENTS } from '../constants/events';
 import { mqttService } from '../mqtt/mqttClient';
 import { isMachineHeartbeatOnline, getHeartbeatTimeoutMs } from '../utils/heartbeat';
 import {
-  publishConfigModel4_Springs,
+  publishInventoryRefill,
   publishSingleSpringConfig,
   SingleSpringMqttPayload,
   waitForMachineAck,
@@ -61,6 +61,15 @@ export class InventoryService {
       throw new Error('Access denied: You do not have permission to access inventory for this machine.');
     }
     return true;
+  }
+
+  private extractItemNumberFromProductCode(productCode?: string | null, fallback = 1): number {
+    const digits = String(productCode || '').replace(/\D/g, '');
+    if (digits) {
+      const parsed = parseInt(digits, 10);
+      if (!isNaN(parsed) && parsed >= 1) return parsed;
+    }
+    return fallback >= 1 ? fallback : 1;
   }
 
   /**
@@ -181,9 +190,24 @@ export class InventoryService {
     const capacity = Math.max(1, Number(params.capacity ?? 10));
     const currentStock = Math.min(capacity, Math.max(0, Number(params.current_stock ?? 0)));
     const lowStock = Math.max(0, Number(params.low_stock ?? 2));
-    const itemNumber = Math.max(1, Number(params.item_number ?? springNumber));
-    const price = Math.max(0, Number(params.price ?? 5));
-    const isEnabled = params.is_enabled ?? true;
+    const assignedProductId = params.product_id ? Number(params.product_id) : null;
+    if (!assignedProductId && params.is_enabled === true) {
+      throw new Error('Assign a product to this spiral before enabling it.');
+    }
+    const isEnabled = Boolean(assignedProductId) && (params.is_enabled ?? true);
+
+    let itemNumber = Math.max(1, Number(params.item_number ?? springNumber));
+    let price = Math.max(0, Number(params.price ?? 5));
+    if (assignedProductId) {
+      const assignedProduct = await prisma.product.findUnique({
+        where: { id: assignedProductId },
+        select: { product_code: true, price: true },
+      });
+      if (assignedProduct) {
+        itemNumber = this.extractItemNumberFromProductCode(assignedProduct.product_code, springNumber);
+        price = Math.max(0, Number(assignedProduct.price));
+      }
+    }
 
     // 1. Send single spiral JSON to board and wait for ACK before inserting into DB
     await this.sendSingleSpringAndAwaitAck(
@@ -192,6 +216,7 @@ export class InventoryService {
         spring_number: springNumber,
         is_enabled: isEnabled,
         current_stock: currentStock,
+        low_stock: lowStock,
         item_number: itemNumber,
         price,
       },
@@ -210,7 +235,7 @@ export class InventoryService {
         item_number: itemNumber,
         price,
         product_id: params.product_id ?? null,
-        status: currentStock > 0 ? 'READY' : 'EMPTY',
+        status: !isEnabled ? 'DISABLED' : currentStock > 0 ? 'READY' : 'EMPTY',
       },
       include: { product: true },
     });
@@ -256,7 +281,10 @@ export class InventoryService {
   async updateSpring(springId: number, params: UpdateSpringParams, updaterId?: number) {
     const spring = await prisma.machineSpring.findUnique({
       where: { id: springId },
-      include: { machine: { include: { config: { select: { heartbeat_time: true } } } } },
+      include: {
+        machine: { include: { config: { select: { heartbeat_time: true } } } },
+        product: { select: { product_code: true, price: true } },
+      },
     });
 
     if (!spring || spring.machine.deleted_at) throw new Error('Spring not found');
@@ -291,9 +319,43 @@ export class InventoryService {
       ? Math.min(targetCapacity, Math.max(0, Number(params.current_stock)))
       : Math.min(targetCapacity, spring.current_stock);
     const targetLowStock = params.low_stock !== undefined ? Math.max(0, Number(params.low_stock)) : spring.low_stock;
-    const targetEnabled = params.is_enabled !== undefined ? Boolean(params.is_enabled) : spring.is_enabled;
-    const targetItemNumber = params.item_number !== undefined ? Math.max(1, Number(params.item_number)) : spring.item_number;
-    const targetPrice = params.price !== undefined ? Math.max(0, Number(params.price)) : Number(spring.price);
+    const targetProductId = params.product_id !== undefined ? params.product_id : spring.product_id;
+
+    if (!targetProductId && params.is_enabled === true) {
+      throw new Error('Assign a product to this spiral before enabling it.');
+    }
+
+    // Spirals without an assigned product stay disabled; assigning a product enables by default unless explicitly unchecked
+    const targetEnabled = targetProductId
+      ? params.is_enabled !== undefined
+        ? Boolean(params.is_enabled)
+        : !spring.product_id
+          ? true
+          : spring.is_enabled
+      : false;
+
+    let targetItemNumber = params.item_number !== undefined ? Math.max(1, Number(params.item_number)) : spring.item_number;
+    let targetPrice =
+      params.price !== undefined && !isNaN(Number(params.price))
+        ? Math.max(0, Number(params.price))
+        : Number(spring.price ?? 0);
+    if (targetProductId) {
+      const assignedProduct = await prisma.product.findUnique({
+        where: { id: Number(targetProductId) },
+        select: { product_code: true, price: true },
+      });
+      if (assignedProduct) {
+        targetItemNumber = this.extractItemNumberFromProductCode(
+          assignedProduct.product_code,
+          targetSpringNumber
+        );
+        const rawProdPrice = Number(assignedProduct.price);
+        targetPrice = !isNaN(rawProdPrice) ? Math.max(0, rawProdPrice) : 0;
+      }
+    } else if (params.product_id === null) {
+      targetItemNumber = targetSpringNumber;
+      targetPrice = 0;
+    }
 
     // 1. Send ONLY this single updated spiral JSON and verify board ACK BEFORE saving DB changes
     await this.sendSingleSpringAndAwaitAck(
@@ -302,6 +364,7 @@ export class InventoryService {
         spring_number: targetSpringNumber,
         is_enabled: targetEnabled,
         current_stock: targetStock,
+        low_stock: targetLowStock,
         item_number: targetItemNumber,
         price: targetPrice,
       },
@@ -319,8 +382,8 @@ export class InventoryService {
         low_stock: targetLowStock,
         item_number: targetItemNumber,
         price: targetPrice,
-        product_id: params.product_id !== undefined ? params.product_id : spring.product_id,
-        status: params.status || (targetStock > 0 ? 'READY' : 'EMPTY'),
+        product_id: targetProductId,
+        status: params.status || (!targetEnabled ? 'DISABLED' : targetStock > 0 ? 'READY' : 'EMPTY'),
       },
       include: { product: true },
     });
@@ -373,8 +436,9 @@ export class InventoryService {
         spring_number: spring.spring_number,
         is_enabled: false,
         current_stock: 0,
+        low_stock: spring.low_stock,
         item_number: spring.item_number,
-        price: Number(spring.price),
+        price: Number(spring.price ?? 0),
       },
       'Delete Spiral'
     );
@@ -425,20 +489,27 @@ export class InventoryService {
       await this.checkHierarchyAccessForMachine(spring.machine, updaterId);
     }
 
-    const targetStock = quantity !== undefined ? Math.min(spring.capacity, Math.max(0, quantity)) : spring.capacity;
+    if (!spring.is_enabled || !spring.product_id) {
+      throw new Error(`Spiral #${spring.spring_number} is disabled or has no product assigned and cannot be refilled.`);
+    }
 
-    // 1. Send single spiral refill JSON and wait for board ACK BEFORE updating DB stock
-    await this.sendSingleSpringAndAwaitAck(
-      spring.machine,
-      {
-        spring_number: spring.spring_number,
-        is_enabled: spring.is_enabled,
-        current_stock: targetStock,
-        item_number: spring.item_number,
-        price: Number(spring.price),
-      },
-      'Refill Spiral'
-    );
+    const targetStock =
+      quantity !== undefined ? Math.min(spring.capacity, Math.max(0, Number(quantity))) : spring.capacity;
+
+    this.assertMachineOnline(spring.machine);
+
+    // 1. Send single spiral Inventory JSON (1509 / 1053) and wait for board INV_ACK BEFORE updating DB stock
+    const ackPromise = waitForMachineAck(spring.machine.machine_id, 'INV_ACK', 12000);
+    await publishInventoryRefill(spring.machine.id, spring.machine.machine_id, spring.machine.vendor_id, [
+      { spring_number: spring.spring_number, current_stock: targetStock },
+    ]);
+    const ack = await ackPromise;
+
+    if (!ack.ok) {
+      throw new Error(
+        `Board Inventory ACK not received for Refill on spiral #${spring.spring_number} (${ack.status || 'NO_ACK'}). Stock was not updated.`
+      );
+    }
 
     // 2. Update DB stock ONLY after board ACK confirmed
     const updated = await prisma.machineSpring.update({
@@ -476,7 +547,11 @@ export class InventoryService {
     return updated;
   }
 
-  async refillAllMachineSprings(machineId: number, updaterId?: number) {
+  async refillAllMachineSprings(
+    machineId: number,
+    items?: Array<{ spring_id?: number; spring_number?: number; current_stock: number }>,
+    updaterId?: number
+  ) {
     const machine = await prisma.machine.findUnique({
       where: { id: machineId },
       include: {
@@ -491,33 +566,65 @@ export class InventoryService {
       await this.checkHierarchyAccessForMachine(machine, updaterId);
     }
 
+    const enabledSprings = machine.springs.filter((s) => s.is_enabled && Boolean(s.product_id));
+    if (enabledSprings.length === 0) {
+      throw new Error('No configured & enabled spirals available to refill.');
+    }
+
     this.assertMachineOnline(machine);
 
-    const refilledPayload: SingleSpringMqttPayload[] = machine.springs.map((s) => ({
-      spring_number: s.spring_number,
-      is_enabled: s.is_enabled,
-      current_stock: s.capacity,
-      item_number: s.item_number,
-      price: Number(s.price),
-    }));
+    const stockBySpringId = new Map<number, number>();
+    const stockBySpringNo = new Map<number, number>();
+    if (Array.isArray(items)) {
+      for (const item of items) {
+        if (item.spring_id !== undefined) {
+          stockBySpringId.set(Number(item.spring_id), Number(item.current_stock));
+        }
+        if (item.spring_number !== undefined) {
+          stockBySpringNo.set(Number(item.spring_number), Number(item.current_stock));
+        }
+      }
+    }
 
-    // 1. Send all springs refill JSON to board and verify ACK BEFORE updating stock in DB
-    const ackPromise = waitForMachineAck(machine.machine_id, 'CONFIG_ACK', 12000);
-    await publishConfigModel4_Springs(machine.id, machine.machine_id, machine.vendor_id, refilledPayload);
+    const updates = enabledSprings.map((s) => {
+      const requested =
+        stockBySpringId.has(s.id)
+          ? stockBySpringId.get(s.id)!
+          : stockBySpringNo.has(s.spring_number)
+            ? stockBySpringNo.get(s.spring_number)!
+            : s.capacity;
+      const clampedStock = Math.min(s.capacity, Math.max(0, Math.round(requested)));
+      return {
+        spring: s,
+        current_stock: clampedStock,
+      };
+    });
+
+    // 1. Send Inventory JSON (1509 / 1053) with all enabled spiral [spring_number, stock] tuples & await INV_ACK
+    const ackPromise = waitForMachineAck(machine.machine_id, 'INV_ACK', 12000);
+    await publishInventoryRefill(
+      machine.id,
+      machine.machine_id,
+      machine.vendor_id,
+      updates.map((u) => ({ spring_number: u.spring.spring_number, current_stock: u.current_stock }))
+    );
     const ack = await ackPromise;
 
     if (!ack.ok) {
       throw new Error(
-        `Board ACK not received for Refill All (${ack.status || 'NO_ACK'}). Stock was not updated.`
+        `Board Inventory ACK not received for Refill All (${ack.status || 'NO_ACK'}). Stock was not updated.`
       );
     }
 
     // 2. Commit DB stock update only after board ACK confirmed
     await prisma.$transaction(
-      machine.springs.map((spring) =>
+      updates.map((u) =>
         prisma.machineSpring.update({
-          where: { id: spring.id },
-          data: { current_stock: spring.capacity, status: spring.capacity > 0 ? 'READY' : 'EMPTY' },
+          where: { id: u.spring.id },
+          data: {
+            current_stock: u.current_stock,
+            status: u.current_stock > 0 ? 'READY' : 'EMPTY',
+          },
         })
       )
     );
@@ -536,13 +643,17 @@ export class InventoryService {
         entity_type: 'MACHINE',
         entity_id: machineId,
         action: 'INVENTORY_REFILLED_ALL',
-        new_data: { machine_id: machine.machine_id, springs_count: machine.springs.length },
+        new_data: {
+          machine_id: machine.machine_id,
+          springs_count: updates.length,
+          items: updates.map((u) => ({ spring_number: u.spring.spring_number, stock: u.current_stock })),
+        },
         changed_by: updaterId,
-        message: `All springs refilled for machine ${machine.machine_name} (${machine.machine_id})`,
+        message: `Enabled springs refilled for machine ${machine.machine_name} (${machine.machine_id})`,
       });
     }
 
-    return { success: true, message: 'All machine springs refilled to maximum capacity.' };
+    return { success: true, message: 'Spirals refilled after board Inventory ACK.' };
   }
 }
 

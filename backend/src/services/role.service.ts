@@ -105,12 +105,8 @@ export class RoleService {
 
     const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(updatedBy);
     if (!isSuperAdmin) {
-      if (existing.role_code === 'SUPER_ADMIN' || existing.is_system_role || !existing.created_by) {
-        throw new Error('Permission denied: You cannot modify system or platform roles.');
-      }
-      const subordinateIds = await authorizationService.getSubordinateUserIds(updatedBy);
-      if (!subordinateIds.includes(existing.created_by)) {
-        throw new Error('Permission denied: You can only modify roles created by you or your subordinates.');
+      if (existing.role_code === 'SUPER_ADMIN' || existing.is_system_role || existing.created_by !== updatedBy) {
+        throw new Error('Permission denied: You can only modify roles created by you.');
       }
     }
 
@@ -167,12 +163,8 @@ export class RoleService {
 
     const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(deletedBy);
     if (!isSuperAdmin) {
-      if (existing.is_system_role || existing.role_code === 'SUPER_ADMIN' || !existing.created_by) {
-        throw new Error('Permission denied: System or platform roles cannot be deleted.');
-      }
-      const subordinateIds = await authorizationService.getSubordinateUserIds(deletedBy);
-      if (!subordinateIds.includes(existing.created_by)) {
-        throw new Error('Permission denied: You can only delete roles created by you or your subordinates.');
+      if (existing.is_system_role || existing.role_code === 'SUPER_ADMIN' || existing.created_by !== deletedBy) {
+        throw new Error('Permission denied: You can only delete roles created by you.');
       }
     } else {
       if (existing.is_system_role || existing.role_code === 'SUPER_ADMIN') {
@@ -303,59 +295,43 @@ export class RoleService {
       ? await authorizationService.isGlobalSuperAdmin(requesterUserId)
       : false;
 
-    // Non-superadmin users can ONLY see roles created by themselves or their subordinates.
-    // They must NEVER see roles created by Super Admin (like OEM_OWNER) or other organizations.
-    if (!isSuperAdmin && requesterUserId) {
-      const subordinateIds = await authorizationService.getSubordinateUserIds(requesterUserId);
-      const allowedCreatorIds = new Set(subordinateIds);
-      enrichedRoles = enrichedRoles.filter(
-        (r) =>
-          !r.is_super_admin_created &&
-          !r.is_system_role &&
-          r.created_by !== null &&
-          r.created_by !== undefined &&
-          allowedCreatorIds.has(r.created_by)
+    if (scope === 'assignable') {
+      const targetParentId = parentId || requesterUserId;
+      if (!targetParentId) return [];
+
+      // Non-superadmin users can only inspect assignable roles within their managed hierarchy
+      if (!isSuperAdmin && requesterUserId && targetParentId !== requesterUserId) {
+        const subordinateIds = await authorizationService.getSubordinateUserIds(requesterUserId);
+        if (!subordinateIds.includes(targetParentId)) {
+          return [];
+        }
+      }
+
+      const isTargetSuperAdmin = await authorizationService.isGlobalSuperAdmin(targetParentId);
+      if (isTargetSuperAdmin) {
+        return enrichedRoles.filter((r) => r.is_super_admin_created);
+      }
+
+      // Sub-user assignment: strictly return ONLY roles created by targetParentId (never parent/other roles)
+      return enrichedRoles.filter(
+        (r) => !r.is_super_admin_created && !r.is_system_role && r.created_by === targetParentId
       );
     }
 
-    // Handle scoping
+    // Non-superadmin users on Roles page ONLY see roles directly created by themselves
+    if (!isSuperAdmin && requesterUserId) {
+      return enrichedRoles.filter(
+        (r) => !r.is_super_admin_created && !r.is_system_role && r.created_by === requesterUserId
+      );
+    }
+
+    // Super Admin role scopes
     if (scope === 'super_admin_created' || scope === 'platform') {
       return enrichedRoles.filter((r) => r.is_super_admin_created || r.is_system_role || !r.created_by);
     }
 
-    if (scope === 'oem_roles') {
+    if (scope === 'sub_roles' || scope === 'oem_roles') {
       return enrichedRoles.filter((r) => !r.is_super_admin_created && !r.is_system_role && r.created_by);
-    }
-
-    if (scope === 'assignable') {
-      // Direct user creation from Super Admin occurs ONLY when:
-      // 1) parentId is explicitly a Super Admin user, OR
-      // 2) no parentId is specified AND requester is Super Admin.
-      let isDirectSuperAdminCreate = false;
-
-      if (parentId) {
-        isDirectSuperAdminCreate = await authorizationService.isGlobalSuperAdmin(parentId);
-      } else if (requesterUserId) {
-        isDirectSuperAdminCreate = await authorizationService.isGlobalSuperAdmin(requesterUserId);
-      }
-
-      // If creating a direct user from Super Admin:
-      // Return roles created by Super Admin (e.g. OEM_OWNER, etc.)
-      if (isDirectSuperAdminCreate) {
-        return enrichedRoles.filter((r) => r.is_super_admin_created);
-      }
-
-      // Otherwise, this is a SUB-USER CREATION:
-      // "super admin roles show only create direct user from super admin only"
-      // Sub-users must NEVER see or receive super admin created roles!
-      // Return ONLY roles created under the target parent (or requester if parentId not set)
-      const targetParentId = parentId || requesterUserId;
-      if (targetParentId) {
-        // Return only roles created by this parent user / OEM
-        return enrichedRoles.filter((r) => r.created_by === targetParentId);
-      }
-
-      return [];
     }
 
     return enrichedRoles;

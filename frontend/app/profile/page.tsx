@@ -170,11 +170,13 @@ function ProfileContent() {
     enabled: Boolean(userId),
   });
 
-  // Payment Config Queries & State (Coffee Vending Confidential Pattern)
-  const { data: configs, isLoading: isConfigsLoading } = useQuery({
-    queryKey: ['payment-configs'],
-    queryFn: () => paymentService.listPaymentConfigs(),
+  // Payment Config Queries & State (Strictly scoped to current logged-in user)
+  const { data: rawConfigs, isLoading: isConfigsLoading } = useQuery({
+    queryKey: ['payment-configs', 'mine', userId],
+    queryFn: () => paymentService.listPaymentConfigs({ mine: true }),
+    enabled: Boolean(userId),
   });
+  const configs = (rawConfigs || []).filter((c) => !userId || c.user_id === userId);
 
   const [isPaymentRevealed, setIsPaymentRevealed] = useState(false);
   const [revealedCredentials, setRevealedCredentials] = useState<Record<number, PaymentConfigItem>>({});
@@ -1522,31 +1524,6 @@ function ProfileContent() {
           </div>
 
           {/* Payment Gateway Concept Explanation Card */}
-          <div className="rounded-2xl border border-teal-200/80 bg-gradient-to-r from-teal-500/10 via-white to-indigo-500/10 p-4 text-xs dark:border-teal-900/50 dark:from-teal-950/20 dark:via-slate-900 dark:to-indigo-950/20 shadow-sm">
-            <div className="flex items-start gap-3">
-              <div className="p-2 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5">
-                <CreditCard className="h-5 w-5" />
-              </div>
-              <div className="space-y-1.5 text-xs">
-                <h4 className="font-bold text-slate-900 dark:text-white text-sm m-0">
-                  Payment Gateway Architecture: Dynamic UPI vs Static QR
-                </h4>
-                <p className="text-slate-600 dark:text-slate-400 leading-relaxed m-0 text-[11px]">
-                  When a consumer requests a product at the vending machine, VendSago interfaces with your configured payment gateway (PhonePe, Razorpay, or Cashfree) to dynamically generate an encrypted UPI QR code tailored to that exact transaction amount and order ID.
-                </p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 text-[11px]">
-                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60">
-                    <span className="font-bold text-teal-600 dark:text-teal-400 block mb-0.5">Dynamic UPI Mode (156 / 157):</span>
-                    Real-time payment verification. Product dispense only triggers after gateway webhooks confirm bank settlement, eliminating failed-vend disputes.
-                  </div>
-                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60">
-                    <span className="font-bold text-indigo-600 dark:text-indigo-400 block mb-0.5">Static UPI QR (155):</span>
-                    Displays a fixed merchant VPA on the machine face. Bypasses gateway per-transaction commissions for merchant-owned installations.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
 
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs text-emerald-900 dark:border-emerald-900/40 dark:bg-emerald-950/20 dark:text-emerald-300">
             <div className="flex items-center gap-2 font-bold mb-1">

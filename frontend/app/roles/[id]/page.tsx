@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '../../../components/layout/AppLayout';
 import { PageHeader } from '../../../components/common/PageHeader';
+import { MachineIcon } from '../../../components/common/MachineIcon';
 import { roleService } from '../../../services/role.service';
 import { permissionService } from '../../../services/permission.service';
 import { userService } from '../../../services/user.service';
@@ -19,7 +20,6 @@ import {
   AlertCircle,
   Users,
   Shield,
-  Cpu,
   CreditCard,
   Receipt,
   Package,
@@ -36,7 +36,7 @@ function getModuleIcon(moduleName: string) {
   const norm = moduleName.toUpperCase();
   if (norm.includes('USER')) return <Users className="h-4 w-4" />;
   if (norm.includes('ROLE')) return <Shield className="h-4 w-4" />;
-  if (norm.includes('KIOSK') || norm.includes('MACHINE')) return <Cpu className="h-4 w-4" />;
+  if (norm.includes('KIOSK') || norm.includes('MACHINE')) return <MachineIcon className="h-4 w-4" />;
   if (norm.includes('PAYMENT')) return <CreditCard className="h-4 w-4" />;
   if (norm.includes('TRANSACTION')) return <Receipt className="h-4 w-4" />;
   if (norm.includes('INVENTORY') || norm.includes('PRODUCT')) return <Package className="h-4 w-4" />;
@@ -417,10 +417,10 @@ export default function RolePermissionsPage() {
               </div>
               <div>
                 <p className="font-semibold">
-                  OEM Role Scope Enforced ({creatorUser.full_name || creatorUser.username})
+                  Creator Role Scope Enforced ({creatorUser.full_name || creatorUser.username})
                 </p>
                 <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
-                  Showing only the {availablePermissions.length} permissions owned by this OEM. Role permissions cannot exceed the OEM&apos;s delegation boundaries.
+                  Showing only the {availablePermissions.length} permissions owned by this user. Role permissions cannot exceed delegation boundaries.
                 </p>
               </div>
             </div>

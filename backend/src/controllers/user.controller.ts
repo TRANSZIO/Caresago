@@ -24,7 +24,9 @@ export class UserController {
       const pagination = parsePagination(req);
       const parentId = req.query.parent_id !== undefined ? parseInt(req.query.parent_id as string, 10) : undefined;
       const directOnly = req.query.direct === 'true';
+      const role = typeof req.query.role === 'string' && req.query.role !== 'ALL' ? req.query.role : undefined;
 
+      const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(currentUserId);
       // Hierarchical boundary: Users only see self + subordinates unless global super admin
       const allowedUserIds = await authorizationService.getSubordinateUserIds(currentUserId);
 
@@ -33,15 +35,20 @@ export class UserController {
         skip: pagination.skip,
         search: pagination.search,
         status: req.query.status as any,
+        role,
         parentId,
         directOnly,
         requesterUserId: currentUserId,
+        isSuperAdmin,
         allowedUserIds,
       });
 
       return ApiResponse.success(
         res,
-        formatPaginatedResponse(result.items, result.total, pagination.page, pagination.limit)
+        {
+          ...formatPaginatedResponse(result.items, result.total, pagination.page, pagination.limit),
+          summary: result.summary,
+        }
       );
     } catch (err) {
       next(err);

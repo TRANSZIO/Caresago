@@ -317,16 +317,16 @@ export class AuthorizationService {
   // 11. Role Assignment Delegation Enforcement
   async validateRoleAssignment(
     assignerUserId: number,
-    roleIds: number[]
+    roleIds: number[],
+    targetOwnerId?: number
   ): Promise<{ valid: boolean; unauthorizedPermissions: string[]; prohibitedRoles: string[] }> {
     if (!roleIds || roleIds.length === 0) {
       return { valid: true, unauthorizedPermissions: [], prohibitedRoles: [] };
     }
 
-    const isSuperAdmin = await this.isGlobalSuperAdmin(assignerUserId);
-    if (isSuperAdmin) {
-      return { valid: true, unauthorizedPermissions: [], prohibitedRoles: [] };
-    }
+    const effectiveOwnerId = targetOwnerId || assignerUserId;
+    const isOwnerSuperAdmin = await this.isGlobalSuperAdmin(effectiveOwnerId);
+    const isAssignerSuperAdmin = await this.isGlobalSuperAdmin(assignerUserId);
 
     const targetRoles = await prisma.role.findMany({
       where: { id: { in: roleIds } },
@@ -337,13 +337,29 @@ export class AuthorizationService {
       },
     });
 
+    const superAdminUserIds = new Set(await this.getSuperAdminUserIds());
     const prohibitedRoles: string[] = [];
     const targetPermissionIds = new Set<number>();
 
     for (const r of targetRoles) {
       if (r.role_code === 'SUPER_ADMIN' || r.role_name === 'SUPER_ADMIN') {
         prohibitedRoles.push(r.role_name);
+        continue;
       }
+
+      if (isOwnerSuperAdmin && isAssignerSuperAdmin) {
+        // Direct user under Super Admin can only receive Super Admin created roles
+        if (r.created_by && !superAdminUserIds.has(r.created_by)) {
+          prohibitedRoles.push(r.role_name);
+        }
+      } else {
+        // Sub-user can ONLY be assigned roles created by their creator (effectiveOwnerId)
+        const isSuperAdminCreated = Boolean(r.created_by && superAdminUserIds.has(r.created_by));
+        if (r.is_system_role || isSuperAdminCreated || r.created_by !== effectiveOwnerId) {
+          prohibitedRoles.push(r.role_name);
+        }
+      }
+
       for (const rp of r.permissions) {
         targetPermissionIds.add(rp.permission_id);
       }
@@ -355,6 +371,10 @@ export class AuthorizationService {
         unauthorizedPermissions: [],
         prohibitedRoles,
       };
+    }
+
+    if (isAssignerSuperAdmin) {
+      return { valid: true, unauthorizedPermissions: [], prohibitedRoles: [] };
     }
 
     const delegation = await this.validateDelegation(assignerUserId, Array.from(targetPermissionIds));

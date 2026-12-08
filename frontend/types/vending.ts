@@ -7,6 +7,7 @@ export interface MachineItem {
   model_type: string;
   location?: string | null;
   description?: string | null;
+  connectivity?: '4G' | 'BLE' | 'WIFI' | 'LAN' | string | null;
   image_url?: string | null;
   status: 'ONLINE' | 'OFFLINE' | 'ACTIVE' | 'INACTIVE' | 'MAINTENANCE';
   assigned_user_id?: number | null;
@@ -58,6 +59,10 @@ export interface MachineConfigItem {
     rfid?: boolean;
     upi_category?: number;
     qr_format?: 'STRING' | 'ARRAY';
+    payment_detail_id?: number | null;
+    static_qr_url?: string | null;
+    qr_code_id?: string | null;
+    store_id?: string | null;
   } | null;
 }
 
@@ -122,7 +127,7 @@ export interface TransactionItem {
   spring_number?: number | null;
   item_number?: number | null;
   quantity: number;
-  status: 'PENDING' | 'PAID' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
+  status: 'PENDING' | 'PAID' | 'SUCCESS' | 'FAILED' | 'REFUND_INITIATED' | 'REFUNDED' | 'REFUND_SUCCESS' | 'REFUND_FAILED';
   vending_status?: string | null;
   error_reason?: string | null;
   timestamp: string;

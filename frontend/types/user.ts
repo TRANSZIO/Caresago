@@ -19,6 +19,7 @@ export interface UserItem {
   parent?: { id: number; username: string; full_name?: string; employee_id?: string } | null;
   created_by?: number | null;
   can_create_users?: boolean;
+  can_create_roles?: boolean;
   subordinates_count?: number;
 }
 

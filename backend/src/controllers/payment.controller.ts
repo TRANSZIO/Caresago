@@ -11,6 +11,13 @@ export class PaymentController {
   static async listPaymentConfigs(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const currentUserId = req.user!.id;
+      const isMineOnly = req.query.mine === 'true' || req.query.mine === '1';
+
+      if (isMineOnly) {
+        const items = await paymentService.listPaymentConfigs([currentUserId]);
+        return ApiResponse.success(res, items);
+      }
+
       const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(currentUserId);
 
       let machineUserIds: number[] = [];

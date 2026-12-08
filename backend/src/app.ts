@@ -1,4 +1,4 @@
-import express, { Express } from 'express';
+import express, { Express, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import cors from 'cors';
@@ -30,6 +30,7 @@ import { TransactionController } from './controllers/transaction.controller';
 
 export function createApp(): Express {
   const app = express();
+  app.set('trust proxy', 1);
 
   // Core Security & Utilities Middleware
   app.use(requestIdMiddleware);
@@ -62,16 +63,17 @@ export function createApp(): Express {
     fs.mkdirSync(machinesUploadDir, { recursive: true });
   }
 
-  app.use(
-    '/uploads',
-    express.static(uploadsDir, {
-      maxAge: '7d',
-      setHeaders: (res) => {
-        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-        res.setHeader('Access-Control-Allow-Origin', '*');
-      },
-    })
-  );
+  const apiPrefix = env.API_PREFIX;
+  const uploadsStaticOptions = {
+    maxAge: '7d',
+    setHeaders: (res: Response) => {
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    },
+  };
+
+  app.use('/uploads', express.static(uploadsDir, uploadsStaticOptions));
+  app.use(`${apiPrefix}/uploads`, express.static(uploadsDir, uploadsStaticOptions));
 
   // Swagger / OpenAPI Documentation
   const swaggerOptions: swaggerUi.SwaggerUiOptions = {
@@ -88,9 +90,6 @@ export function createApp(): Express {
   // Swagger UI interactive documentation
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, swaggerOptions));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, swaggerOptions));
-
-  // API Routes (Prefix: /api/v1)
-  const apiPrefix = env.API_PREFIX;
 
   // Public Payment & Refund Webhooks (matching Coffee Vending, VendSago, and CPIP patterns)
   app.post('/api/webhook/phonepe', TransactionController.handlePaymentWebhook);

@@ -18,6 +18,7 @@ export function setupRealtimeEventHandler(queryClient: QueryClient) {
       queryClient.invalidateQueries({ queryKey: ['dashboard-errors'] });
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
       return;
     }
 
@@ -94,6 +95,7 @@ export function setupRealtimeEventHandler(queryClient: QueryClient) {
       case REALTIME_EVENTS.HEARTBEAT_RECEIVED:
         queryClient.invalidateQueries({ queryKey: ['machines'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard-machines'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
         queryClient.invalidateQueries({ queryKey: ['machine-details'] });
         queryClient.invalidateQueries({ queryKey: ['machines-inventory-list'] });
         queryClient.invalidateQueries({ queryKey: ['machines-filter-list'] });
@@ -105,6 +107,7 @@ export function setupRealtimeEventHandler(queryClient: QueryClient) {
         queryClient.invalidateQueries({ queryKey: ['machine-inventory'] });
         queryClient.invalidateQueries({ queryKey: ['machines'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard-machines'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
         break;
 
       case REALTIME_EVENTS.TRANSACTION_CREATED:
@@ -112,6 +115,7 @@ export function setupRealtimeEventHandler(queryClient: QueryClient) {
       case REALTIME_EVENTS.VEND_DISPENSED:
         queryClient.invalidateQueries({ queryKey: ['transactions'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard-transactions'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
         queryClient.invalidateQueries({ queryKey: ['machine-details'] });
         queryClient.invalidateQueries({ queryKey: ['machine-inventory'] });
         queryClient.invalidateQueries({ queryKey: ['machines'] });
@@ -121,6 +125,7 @@ export function setupRealtimeEventHandler(queryClient: QueryClient) {
       case REALTIME_EVENTS.MACHINE_ERROR_RESOLVED:
         queryClient.invalidateQueries({ queryKey: ['machine-errors'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard-errors'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
         queryClient.invalidateQueries({ queryKey: ['machine-details'] });
         queryClient.invalidateQueries({ queryKey: ['machines'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard-machines'] });

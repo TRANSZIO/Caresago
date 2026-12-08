@@ -4,6 +4,7 @@ import fs from 'fs';
 import { AuthenticatedRequest } from '../types/auth';
 import { machineService } from '../services/machine.service';
 import { authorizationService } from '../services/authorization.service';
+import { buildUploadPublicUrl } from '../utils/upload-url';
 
 export class MachineController {
   static async uploadMachineImage(req: AuthenticatedRequest, res: Response) {
@@ -43,15 +44,13 @@ export class MachineController {
 
       await fs.promises.writeFile(filePath, buffer);
 
-      const host = req.get('host') || 'localhost:5000';
-      const protocol = req.protocol === 'https' ? 'https' : 'http';
-      const publicUrl = `${protocol}://${host}/uploads/machines/${cleanFilename}`;
+      const { url: publicUrl, relativePath } = buildUploadPublicUrl(req, 'machines', cleanFilename);
 
       return res.status(200).json({
         success: true,
         data: {
           url: publicUrl,
-          relative_path: `/uploads/machines/${cleanFilename}`,
+          relative_path: relativePath,
           filename: cleanFilename,
           size_bytes: buffer.length,
           format: 'webp',
@@ -67,6 +66,10 @@ export class MachineController {
       const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
       const search = req.query.search as string;
       const status = req.query.status as string;
+      const connection = req.query.connection as string;
+      const productMode = req.query.productMode as string;
+      const paymentType = (req.query.paymentType || req.query.paymentFilter) as string;
+      const connectivity = req.query.connectivity as string;
 
       const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(req.user!.id);
 
@@ -77,6 +80,10 @@ export class MachineController {
         limit,
         search,
         status,
+        connection,
+        productMode,
+        paymentType,
+        connectivity,
       });
 
       return res.status(200).json({ success: true, data: result });
@@ -170,9 +177,11 @@ export class MachineController {
   static async updateStaticQr(req: AuthenticatedRequest, res: Response) {
     try {
       const id = parseInt(req.params.id as string, 10);
-      const { static_qr_url, upi_category, payment_detail_id } = req.body || {};
+      const { static_qr_url, qr_code_id, store_id, upi_category, payment_detail_id } = req.body || {};
       const result = await machineService.updateStaticQr(id, req.user!.id, {
         ...(static_qr_url !== undefined ? { static_qr_url } : {}),
+        ...(qr_code_id !== undefined ? { qr_code_id } : {}),
+        ...(store_id !== undefined ? { store_id } : {}),
         ...(upi_category !== undefined ? { upi_category: Number(upi_category) } : {}),
         ...(payment_detail_id !== undefined ? { payment_detail_id } : {}),
       });

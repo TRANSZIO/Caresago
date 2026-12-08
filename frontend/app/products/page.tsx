@@ -11,6 +11,7 @@ import { vendingService } from '../../services/vending.service';
 import { useAuth } from '../../providers/AuthProvider';
 import { usePermission } from '../../hooks/usePermission';
 import { PERMISSIONS } from '../../lib/constants';
+import { resolveMediaUrl } from '../../lib/media';
 import {
   Package,
   Plus,
@@ -136,7 +137,7 @@ function ProductsContent() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight m-0">
-                All Products
+                Products
               </h1>
               {isSuperAdmin ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
@@ -288,15 +289,15 @@ function ProductsContent() {
           ) : (
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black tracking-widest text-slate-500 dark:text-slate-400">
                   <th className="py-2.5 px-4 text-center w-14">SN</th>
-                  <th className="py-2.5 px-4">PRODUCT NAME</th>
-                  <th className="py-2.5 px-4 text-right">PRICE (₹)</th>
-                  <th className="py-2.5 px-4 text-center">STOCK</th>
-                  <th className="py-2.5 px-4">CATEGORY</th>
-                  <th className="py-2.5 px-4">CREATED BY</th>
-                  <th className="py-2.5 px-4 text-center">STATUS</th>
-                  {(canUpdateProduct || canDeleteProduct) && <th className="py-2.5 px-4 text-right">ACTIONS</th>}
+                  <th className="py-2.5 px-4">Product Name</th>
+                  <th className="py-2.5 px-4 text-right">Price (₹)</th>
+                  <th className="py-2.5 px-4 text-center">Mapped Spiral</th>
+                  <th className="py-2.5 px-4">Category</th>
+                  <th className="py-2.5 px-4">Created By</th>
+                  <th className="py-2.5 px-4 text-center">Status</th>
+                  {(canUpdateProduct || canDeleteProduct) && <th className="py-2.5 px-4 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
@@ -316,7 +317,7 @@ function ProductsContent() {
                         <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0 overflow-hidden">
                           {prod.image_url ? (
                             <img
-                              src={prod.image_url}
+                              src={resolveMediaUrl(prod.image_url)}
                               alt={prod.name}
                               className="w-full h-full object-cover"
                               onError={(e) => {
@@ -332,7 +333,7 @@ function ProductsContent() {
                             href={`/products/${prod.id}/edit`}
                             className="font-bold text-slate-900 dark:text-white truncate hover:text-teal-600 dark:hover:text-teal-400 transition"
                           >
-                            {prod.name}
+                            {prod.name.charAt(0).toUpperCase() + prod.name.slice(1)}
                           </Link>
                           <span className="text-[11px] font-mono font-bold text-slate-500">
                             {prod.product_code}
@@ -344,7 +345,7 @@ function ProductsContent() {
                     {/* Default Price */}
                     <td className="py-3 px-4 text-right">
                       <span className="font-bold text-slate-900 dark:text-white font-mono">
-                        ₹{Number(prod.price || 0).toFixed(2)}
+                        {Number(prod.price || 0).toFixed(2)}
                       </span>
                     </td>
 

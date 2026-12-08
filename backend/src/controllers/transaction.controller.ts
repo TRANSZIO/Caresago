@@ -53,6 +53,61 @@ export class TransactionController {
     }
   }
 
+  static async getRevenueSummary(req: AuthenticatedRequest, res: Response) {
+    try {
+      const machineIds = parseCsvList(req.query.machineIds ?? req.query.machineId)
+        .map((id) => parseInt(id, 10))
+        .filter((id) => !isNaN(id) && id > 0);
+      const statuses = parseCsvList(req.query.statuses ?? req.query.status);
+      const paymentTypes = parseCsvList(req.query.paymentTypes ?? req.query.paymentType);
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+      const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
+      const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+
+      const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(req.user!.id);
+
+      const result = await transactionService.listTransactions({
+        requestingUserId: req.user!.id,
+        isSuperAdmin,
+        page: 1,
+        limit: 1,
+        machineIds,
+        statuses,
+        paymentTypes,
+        search,
+        startDate,
+        endDate,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          ...result.summary,
+          totalTransactions: result.pagination.total,
+        },
+      });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  static async getDashboardAnalytics(req: AuthenticatedRequest, res: Response) {
+    try {
+      const days = req.query.days ? parseInt(req.query.days as string, 10) : 14;
+      const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(req.user!.id);
+
+      const analytics = await transactionService.getDashboardAnalytics({
+        requestingUserId: req.user!.id,
+        isSuperAdmin,
+        days: isNaN(days) ? 14 : days,
+      });
+
+      return res.status(200).json({ success: true, data: analytics });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
   static async getTransactionById(req: AuthenticatedRequest, res: Response) {
     try {
       const id = parseInt(req.params.id as string, 10);
@@ -162,12 +217,29 @@ export class TransactionController {
 
       const qrId =
         phonepeData.transactionContext?.qrCodeId ||
+        parsedPayload.transactionContext?.qrCodeId ||
         parsedPayload.qrCodeId ||
         parsedPayload.qr_id ||
         body.qrCodeId ||
         body.qr_id;
 
-      // 4. Resolve Transaction (Dynamic QR First, then Static QR via qrId)
+      const storeId =
+        phonepeData.transactionContext?.storeId ||
+        parsedPayload.transactionContext?.storeId ||
+        phonepeData.storeId ||
+        parsedPayload.storeId ||
+        parsedPayload.store_id ||
+        body.storeId ||
+        body.store_id;
+
+      const incomingQrUrl =
+        phonepeData.transactionContext?.qrString ||
+        parsedPayload.qrString ||
+        parsedPayload.static_qr_url ||
+        body.qrString ||
+        body.static_qr_url;
+
+      // 4. Resolve Transaction (Dynamic QR First, then Static QR via qrId / static_qr_url / storeId)
       let existingTx: any = null;
       if (transactionId) {
         existingTx = await prisma.machineTransaction.findFirst({
@@ -177,29 +249,96 @@ export class TransactionController {
               { payment_gateway_id: transactionId },
             ],
           },
-          include: { machine: true },
+          include: {
+            machine: {
+              include: { config: true },
+            },
+          },
         });
       }
 
-      // Fallback for Dynamic QR (CS_<machineDbId>_<ts>) or Static QR Flow (look up machine by machine_id / qr_data)
-      let machineRecord = existingTx?.machine || null;
+      // Fallback for Dynamic QR (CS_<machineDbId>_<ts>) or Static QR Flow
+      let machineRecord: any = existingTx?.machine || null;
       if (!existingTx && transactionId) {
         const dynamicMatch = /^CS_(\d+)_\d+$/.exec(String(transactionId));
         if (dynamicMatch) {
           machineRecord = await prisma.machine.findFirst({
             where: { id: Number(dynamicMatch[1]), deleted_at: null },
+            include: { config: true },
           });
         }
       }
-      if (!existingTx && !machineRecord && qrId) {
-        machineRecord = await prisma.machine.findFirst({
-          where: {
-            OR: [
-              { machine_id: qrId },
-              { qr_data: { contains: qrId } },
-            ],
-            deleted_at: null,
+      if (!existingTx && !machineRecord && (qrId || storeId || incomingQrUrl)) {
+        const candidateMachines = await prisma.machine.findMany({
+          where: { deleted_at: null },
+          include: {
+            config: true,
+            assigned_user: {
+              include: {
+                payment_details: {
+                  where: { status: 'ACTIVE', deleted_at: null },
+                  orderBy: { updated_at: 'desc' },
+                  take: 1,
+                },
+              },
+            },
           },
+        });
+
+        const norm = (v: unknown) => String(v || '').trim().toLowerCase();
+        const normQrId = norm(qrId);
+        const normStoreId = norm(storeId);
+        const normQrUrl = String(incomingQrUrl || '').trim();
+        const normMerchantId = norm(merchantId);
+
+        machineRecord =
+          candidateMachines.find((m) => {
+            const po = (m.config?.payment_options as any) || {};
+            const mQrCodeId = norm(po.qr_code_id);
+            const mStoreId = norm(po.store_id || m.assigned_user?.payment_details?.[0]?.store_id);
+            const mQrUrl = String(po.static_qr_url || m.qr_data || '').trim();
+            const mMerchantId = norm(m.assigned_user?.payment_details?.[0]?.merchant_id);
+
+            const qrMatches =
+              (normQrId &&
+                (mQrCodeId === normQrId ||
+                  norm(m.machine_id) === normQrId ||
+                  (mQrUrl && mQrUrl.toLowerCase().includes(normQrId)))) ||
+              (normQrUrl && mQrUrl && mQrUrl === normQrUrl);
+
+            if (qrId || incomingQrUrl) {
+              if (!qrMatches) return false;
+              if (normStoreId && mStoreId && mStoreId !== normStoreId) return false;
+              return true;
+            }
+
+            // Store ID fallback only if no QR identifier was present in payload
+            if (normStoreId && mStoreId === normStoreId) {
+              if (normMerchantId && mMerchantId && mMerchantId !== normMerchantId) return false;
+              return true;
+            }
+            return false;
+          }) || null;
+      }
+
+      // Resolve linked payment detail for this machine (explicit payment_detail_id first)
+      const machinePayOpts = (machineRecord?.config?.payment_options as any) || {};
+      let linkedPaymentDetail: any = null;
+      if (machinePayOpts.payment_detail_id) {
+        linkedPaymentDetail = await prisma.userPaymentDetail.findFirst({
+          where: { id: Number(machinePayOpts.payment_detail_id), deleted_at: null },
+        });
+      }
+      if (!linkedPaymentDetail && merchantId) {
+        linkedPaymentDetail = await prisma.userPaymentDetail.findFirst({
+          where: { merchant_id: merchantId, deleted_at: null },
+          orderBy: { updated_at: 'desc' },
+        });
+      }
+      if (!linkedPaymentDetail && machineRecord?.assigned_user_id) {
+        linkedPaymentDetail = await prisma.userPaymentDetail.findFirst({
+          where: { user_id: machineRecord.assigned_user_id, status: 'ACTIVE', deleted_at: null },
+          orderBy: { updated_at: 'desc' },
         });
       }
 
@@ -209,28 +348,9 @@ export class TransactionController {
         let saltKey: string | null = null;
         let saltIndex: string = '1';
 
-        // Retrieve salt key from merchant's active payment detail in DB
-        if (merchantId) {
-          const paymentDetail = await prisma.userPaymentDetail.findFirst({
-            where: { merchant_id: merchantId, deleted_at: null },
-            orderBy: { updated_at: 'desc' },
-          });
-          if (paymentDetail?.salt_key) {
-            saltKey = EncryptionUtil.decrypt(paymentDetail.salt_key) || paymentDetail.salt_key;
-            saltIndex = paymentDetail.salt_index || '1';
-          }
-        }
-
-        // Fallback to machine's assigned user payment credentials
-        if (!saltKey && machineRecord?.assigned_user_id) {
-          const userPayment = await prisma.userPaymentDetail.findFirst({
-            where: { user_id: machineRecord.assigned_user_id, status: 'ACTIVE', deleted_at: null },
-            orderBy: { updated_at: 'desc' },
-          });
-          if (userPayment?.salt_key) {
-            saltKey = EncryptionUtil.decrypt(userPayment.salt_key) || userPayment.salt_key;
-            saltIndex = userPayment.salt_index || '1';
-          }
+        if (linkedPaymentDetail?.salt_key) {
+          saltKey = EncryptionUtil.decrypt(linkedPaymentDetail.salt_key) || linkedPaymentDetail.salt_key;
+          saltIndex = linkedPaymentDetail.salt_index || '1';
         }
 
         // Final fallback to system environment variables
@@ -253,6 +373,73 @@ export class TransactionController {
               `⚠️ [PHONEPE WEBHOOK] Signature validation mismatch. Received: ${xVerifyHeader}, Expected: ${calculatedHash}`
             );
           }
+        }
+      }
+
+      // 5b. Verify Static UPI identifiers (QR String URL, QR Code ID, Store ID, Merchant ID) against machine config
+      const isDynamicRef = /^CS_\d+_\d+$/.test(String(transactionId || ''));
+      const isStaticUpiFlow =
+        !isDynamicRef &&
+        (Number(machinePayOpts.upi_category) === 155 ||
+          Number(machinePayOpts.upi_category) === 158 ||
+          Boolean(qrId || storeId || incomingQrUrl));
+
+      if (machineRecord && isStaticUpiFlow) {
+        const expectedQrCodeId = String(machinePayOpts.qr_code_id || '').trim().toLowerCase();
+        const expectedStoreId = String(
+          machinePayOpts.store_id || linkedPaymentDetail?.store_id || ''
+        )
+          .trim()
+          .toLowerCase();
+        const expectedQrUrl = String(machinePayOpts.static_qr_url || machineRecord.qr_data || '').trim();
+        const expectedMerchantId = String(linkedPaymentDetail?.merchant_id || '').trim().toLowerCase();
+
+        if (qrId && expectedQrCodeId && expectedQrCodeId !== String(qrId).trim().toLowerCase()) {
+          console.warn(
+            `⚠️ [PAYMENT WEBHOOK] Static QR Code ID mismatch for machine ${machineRecord.machine_id}: expected '${expectedQrCodeId}', received '${qrId}'`
+          );
+          return res.status(200).json({
+            status: 'FAILED',
+            response: 'FAILED',
+            success: false,
+            message: 'Static UPI QR Code ID verification mismatch.',
+          });
+        }
+
+        if (storeId && expectedStoreId && expectedStoreId !== String(storeId).trim().toLowerCase()) {
+          console.warn(
+            `⚠️ [PAYMENT WEBHOOK] Store ID mismatch for machine ${machineRecord.machine_id}: expected '${expectedStoreId}', received '${storeId}'`
+          );
+          return res.status(200).json({
+            status: 'FAILED',
+            response: 'FAILED',
+            success: false,
+            message: 'Static UPI Store ID verification mismatch.',
+          });
+        }
+
+        if (incomingQrUrl && expectedQrUrl && expectedQrUrl !== String(incomingQrUrl).trim()) {
+          console.warn(
+            `⚠️ [PAYMENT WEBHOOK] Static QR URL mismatch for machine ${machineRecord.machine_id}`
+          );
+          return res.status(200).json({
+            status: 'FAILED',
+            response: 'FAILED',
+            success: false,
+            message: 'Static UPI QR String URL verification mismatch.',
+          });
+        }
+
+        if (merchantId && expectedMerchantId && expectedMerchantId !== String(merchantId).trim().toLowerCase()) {
+          console.warn(
+            `⚠️ [PAYMENT WEBHOOK] Merchant ID mismatch for machine ${machineRecord.machine_id}: expected '${expectedMerchantId}', received '${merchantId}'`
+          );
+          return res.status(200).json({
+            status: 'FAILED',
+            response: 'FAILED',
+            success: false,
+            message: 'Merchant ID verification mismatch.',
+          });
         }
       }
 
@@ -319,7 +506,6 @@ export class TransactionController {
 
       // 8. Handle Dynamic QR / Static QR Transaction Creation on verified payment
       if (!existingTx && machineRecord) {
-        const isDynamicRef = /^CS_\d+_\d+$/.test(String(transactionId || ''));
         if (!isDynamicRef) {
           transactionId = `CS_${machineRecord.machine_id}_${Date.now()}`;
         }
@@ -330,7 +516,9 @@ export class TransactionController {
             vendor_id: machineRecord.vendor_id || 'TRANSZIO2025',
             amount: amountRupees,
             payment_type: 'UPI',
-            payment_category: isDynamicRef ? 156 : 155,
+            payment_category: isDynamicRef
+              ? Number(machinePayOpts.upi_category) || 156
+              : Number(machinePayOpts.upi_category) || 155,
             status: 'PENDING',
             utr_no: utrNo,
             payment_gateway_id: paymentGatewayRef,

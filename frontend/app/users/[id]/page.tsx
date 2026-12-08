@@ -199,10 +199,15 @@ function UserDetailContent() {
     enabled: !isNaN(userId),
   });
 
-  // Fetch only assignable roles matching the logged-in administrator's tier
+  // Fetch only assignable roles strictly created by the user's creator
   const { data: allRoles = [] } = useQuery<RoleItem[]>({
-    queryKey: ['roles-for-assignment', currentUser?.id],
-    queryFn: () => roleService.listRoles({ scope: 'assignable' }),
+    queryKey: ['roles-for-assignment', userId, user?.created_by, currentUser?.id],
+    queryFn: () =>
+      roleService.listRoles({
+        scope: 'assignable',
+        parent_id: user?.created_by || undefined,
+      }),
+    enabled: Boolean(user),
   });
 
   const { data: permsData = [] } = useQuery<PermissionItem[]>({
@@ -597,18 +602,18 @@ function UserDetailContent() {
             <span>Refresh</span>
           </button>
 
-          {user && !isTargetUserSuperAdmin && canCreateRole && (user.can_create_users || user.roles?.some((r: string) => r.toUpperCase().includes('OEM'))) && (
+          {user && !isTargetUserSuperAdmin && canCreateRole && Boolean(user.can_create_roles || user.can_create_users) && (
             <Link
               href={`/roles/create?parentId=${user.id}`}
               className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/40 dark:bg-indigo-950/30 dark:text-indigo-300 transition cursor-pointer shadow-sm"
               title={`Create custom role under ${displayName}`}
             >
               <ShieldCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>Create Role in OEM</span>
+              <span>Create Role</span>
             </Link>
           )}
 
-          {user && !isTargetUserSuperAdmin && canCreateUser && (user.can_create_users || user.roles?.some((r: string) => r.toUpperCase().includes('OEM'))) && (
+          {user && !isTargetUserSuperAdmin && canCreateUser && Boolean(user.can_create_users) && (
             <Link
               href={`/users/create?parentId=${user.id}`}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition cursor-pointer shadow-sm"

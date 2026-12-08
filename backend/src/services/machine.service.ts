@@ -22,21 +22,37 @@ export interface CreateMachineParams {
   model_type?: string;
   location?: string;
   description?: string;
+  connectivity?: string;
   image_url?: string;
   assigned_user_id?: number;
   product_mode?: 'SINGLE' | 'MULTI';
   spring_count?: number;
+  spring_support?: number;
+  item_vend_select?: number;
+  quantity_max?: number;
+  auto_vend?: boolean;
+  motor_feedback?: boolean;
+  drop_sensor?: boolean;
+  stock_visible?: boolean;
+  stock_check?: boolean;
+  error_auto?: boolean;
+  error_timeout?: number;
+  heartbeat_time?: number;
+  admin_flag?: number;
+  user_flag?: number;
+  payment_options?: UpdateMachineConfigParams['payment_options'];
 }
 
 export interface UpdateMachineParams {
   machine_name?: string;
   machine_type?: string;
   model_type?: string;
-  location?: string;
-  description?: string;
-  image_url?: string;
+  location?: string | null;
+  description?: string | null;
+  connectivity?: string;
+  image_url?: string | null;
   status?: string;
-  assigned_user_id?: number;
+  assigned_user_id?: number | null;
 }
 
 export interface UpdateMachineConfigParams {
@@ -66,6 +82,8 @@ export interface UpdateMachineConfigParams {
     qr_format?: 'STRING' | 'ARRAY';
     payment_detail_id?: number | null;
     static_qr_url?: string | null;
+    qr_code_id?: string | null;
+    store_id?: string | null;
   };
 }
 
@@ -112,6 +130,10 @@ export class MachineService {
     limit?: number;
     search?: string;
     status?: string;
+    connection?: string;
+    productMode?: string;
+    paymentType?: string;
+    connectivity?: string;
   }) {
     const page = Math.max(1, params.page || 1);
     const limit = Math.max(1, Math.min(100, params.limit || 20));
@@ -151,12 +173,43 @@ export class MachineService {
     }
 
     const normStatus = params.status ? params.status.trim().toUpperCase() : '';
-    const isDynamicHeartbeatStatus =
-      normStatus === 'ONLINE' || normStatus === 'OFFLINE' || normStatus === 'INACTIVE';
+    const normConnection = params.connection ? params.connection.trim().toUpperCase() : '';
+    const normProductMode = params.productMode ? params.productMode.trim().toUpperCase() : '';
+    const normPaymentType = params.paymentType ? params.paymentType.trim().toUpperCase() : '';
+    const normConnectivity = params.connectivity ? params.connectivity.trim().toUpperCase() : '';
 
-    if (params.status && !isDynamicHeartbeatStatus) {
+    // 1. Active / Inactive filter (separate from live Online / Offline heartbeat connection)
+    if (normStatus === 'ACTIVE') {
+      andConditions.push({ status: { notIn: ['INACTIVE', 'DISABLED'] } });
+    } else if (normStatus === 'INACTIVE') {
+      andConditions.push({ status: { in: ['INACTIVE', 'DISABLED'] } });
+    } else if (normStatus && normStatus !== 'ONLINE' && normStatus !== 'OFFLINE') {
       andConditions.push({ status: normStatus });
     }
+
+    // 2. Product Mode filter (Single vs Multiproduct)
+    if (normProductMode === 'SINGLE') {
+      andConditions.push({ config: { product_mode: 'SINGLE' } });
+    } else if (normProductMode === 'MULTI') {
+      andConditions.push({
+        OR: [{ config: { product_mode: 'MULTI' } }, { config: null }],
+      });
+    }
+
+    // 3. Hardware Connectivity filter (4G / BLE / WIFI / LAN)
+    if (['4G', 'BLE', 'WIFI', 'LAN'].includes(normConnectivity)) {
+      andConditions.push({ connectivity: normConnectivity });
+    }
+
+    // Backwards-compatible support if status=ONLINE/OFFLINE is passed, or explicit connection=ONLINE/OFFLINE
+    const effectiveConnection =
+      normConnection === 'ONLINE' || normConnection === 'OFFLINE'
+        ? normConnection
+        : normStatus === 'ONLINE' || normStatus === 'OFFLINE'
+          ? normStatus
+          : '';
+    const isDynamicHeartbeatStatus = effectiveConnection === 'ONLINE' || effectiveConnection === 'OFFLINE';
+    const isPaymentFilterActive = normPaymentType === 'FREE' || normPaymentType === 'PAYMENT';
 
     const where = { AND: andConditions };
 
@@ -185,7 +238,7 @@ export class MachineService {
       _count: { select: { springs: true, transactions: true, errors: true } },
     };
 
-    if (isDynamicHeartbeatStatus) {
+    if (isDynamicHeartbeatStatus || isPaymentFilterActive) {
       const nowMs = Date.now();
       const allMatched = await prisma.machine.findMany({
         where,
@@ -194,10 +247,18 @@ export class MachineService {
       });
 
       const filtered = allMatched.filter((m) => {
-        const isLive = isMachineHeartbeatOnline(m, nowMs);
-        if (normStatus === 'ONLINE') return isLive;
-        if (normStatus === 'INACTIVE') return m.status === 'INACTIVE' || m.status === 'DISABLED';
-        return !isLive;
+        if (isDynamicHeartbeatStatus) {
+          const isLive = isMachineHeartbeatOnline(m, nowMs);
+          if (effectiveConnection === 'ONLINE' && !isLive) return false;
+          if (effectiveConnection === 'OFFLINE' && isLive) return false;
+        }
+        if (isPaymentFilterActive) {
+          const po = (m.config?.payment_options as Record<string, unknown> | null) || null;
+          const isFreeEnabled = po?.free_vend === true;
+          if (normPaymentType === 'FREE' && !isFreeEnabled) return false;
+          if (normPaymentType === 'PAYMENT' && isFreeEnabled) return false;
+        }
+        return true;
       });
 
       return {
@@ -289,66 +350,124 @@ export class MachineService {
       throw new Error(`Machine with ID '${params.machine_id}' already exists.`);
     }
 
-    const springCount = params.spring_count || 4;
+    const springCount = Math.min(
+      60,
+      Math.max(1, Number(params.spring_support ?? params.spring_count) || 4)
+    );
     const productMode = params.product_mode || 'MULTI';
+    const itemVendSelect = Math.min(60, Math.max(1, Number(params.item_vend_select) || 1));
+    const quantityMax = Math.min(60, Math.max(1, Number(params.quantity_max) || 60));
+    const errorTimeout = Math.min(60, Math.max(1, Number(params.error_timeout) || 1));
+    const heartbeatTime = Math.min(3600, Math.max(5, Number(params.heartbeat_time) || 60));
+
+    const creator = await prisma.user.findUnique({
+      where: { id: creatorId },
+      select: { employee_id: true },
+    });
+    const resolvedVendorId =
+      params.vendor_id?.trim() || creator?.employee_id?.trim() || 'TRANSZIO2025';
+
+    const isSuperAdmin = await authorizationService.isGlobalSuperAdmin(creatorId);
+    const hasConfigPerm = await authorizationService.hasPermission(creatorId, 'MACHINE_CONFIG');
+    const resolvedAssignedUserId = params.assigned_user_id || creatorId;
+    const canSetAdminFlag = isSuperAdmin || hasConfigPerm;
+    const canSetUserFlag = isSuperAdmin || hasConfigPerm || resolvedAssignedUserId === creatorId;
+
+    const adminFlag = canSetAdminFlag && params.admin_flag !== undefined ? Number(params.admin_flag) : 200;
+    const userFlag = canSetUserFlag && params.user_flag !== undefined ? Number(params.user_flag) : 200;
+
+    const incomingPay = params.payment_options || {};
+    const hasAnyPayFlag = Boolean(
+      incomingPay.free_vend || incomingPay.upi || incomingPay.coin || incomingPay.cash || incomingPay.rfid
+    );
+    const isFreeVend = Boolean(incomingPay.free_vend);
+    const isUpi = isFreeVend ? false : hasAnyPayFlag ? Boolean(incomingPay.upi) : true;
+    const isCoin = isFreeVend ? false : Boolean(incomingPay.coin);
+    const isCash = isFreeVend ? false : Boolean(incomingPay.cash);
+    const isRfid = isFreeVend ? false : Boolean(incomingPay.rfid);
+    const upiCategory = isUpi ? Number(incomingPay.upi_category) || 155 : 155;
+    const qrFormat: 'STRING' | 'ARRAY' = upiCategory === 157 || upiCategory === 158 ? 'STRING' : 'ARRAY';
+    const paymentNames = [
+      ...(isFreeVend ? ['Free Vend'] : []),
+      ...(isUpi ? ['UPI'] : []),
+      ...(isCoin ? ['Coin'] : []),
+      ...(isCash ? ['Cash'] : []),
+      ...(isRfid ? ['RFID'] : []),
+    ];
+
+    const resolvedPaymentOptions = {
+      payment_type: incomingPay.payment_type || (paymentNames.length > 0 ? paymentNames.join('+') : 'UPI'),
+      free_vend: isFreeVend,
+      upi: isUpi,
+      coin: isCoin,
+      cash: isCash,
+      rfid: isRfid,
+      upi_category: upiCategory,
+      qr_format: qrFormat,
+      payment_detail_id:
+        isUpi && incomingPay.payment_detail_id ? Number(incomingPay.payment_detail_id) : null,
+      static_qr_url: isUpi ? incomingPay.static_qr_url?.trim() || null : null,
+      qr_code_id: isUpi ? incomingPay.qr_code_id?.trim() || null : null,
+      store_id: isUpi ? incomingPay.store_id?.trim() || null : null,
+    };
+
+    const allowedConnectivity = ['4G', 'BLE', 'WIFI', 'LAN'];
+    const rawConnectivity = params.connectivity ? params.connectivity.trim().toUpperCase() : 'WIFI';
+    const resolvedConnectivity = allowedConnectivity.includes(rawConnectivity) ? rawConnectivity : 'WIFI';
 
     const machine = await prisma.machine.create({
       data: {
         machine_id: params.machine_id,
-        vendor_id: params.vendor_id || 'TRANSZIO2025',
+        vendor_id: resolvedVendorId,
         machine_name: params.machine_name,
-        machine_type: params.machine_type || 'VNDUPI',
+        machine_type: params.machine_type?.trim() || 'VNDUPI',
         model_type: params.model_type || 'rental',
         location: params.location,
         description: params.description,
+        connectivity: resolvedConnectivity,
         image_url: params.image_url,
-        assigned_user_id: params.assigned_user_id || creatorId,
+        assigned_user_id: resolvedAssignedUserId,
         created_by: creatorId,
         status: 'OFFLINE',
         last_heartbeat: null,
       },
     });
 
-    // Create default hardware configuration
+    // Create default/initial hardware configuration (General Config + Payment Options + Flags)
     await prisma.machineConfig.create({
       data: {
         machine_id: machine.id,
         vendor_id: machine.vendor_id,
         product_mode: productMode,
+        item_vend_select: itemVendSelect,
         spring_support: springCount,
-        quantity_max: 60,
-        auto_vend: true,
-        motor_feedback: true,
-        drop_sensor: true,
-        stock_visible: true,
-        stock_check: true,
-        error_auto: true,
-        error_timeout: 1,
-        heartbeat_time: 60,
-        admin_flag: 200,
-        user_flag: 200,
-        payment_options: {
-          free_vend: false,
-          upi: true,
-          coin: false,
-          cash: false,
-          rfid: false,
-          upi_category: 155,
-        },
+        quantity_max: quantityMax,
+        auto_vend: params.auto_vend ?? params.motor_feedback ?? true,
+        motor_feedback: params.motor_feedback ?? true,
+        drop_sensor: params.drop_sensor ?? true,
+        stock_visible: params.stock_visible ?? true,
+        stock_check: params.stock_check ?? true,
+        error_auto: params.error_auto ?? true,
+        error_timeout: errorTimeout,
+        heartbeat_time: heartbeatTime,
+        admin_flag: adminFlag,
+        user_flag: userFlag,
+        payment_options: resolvedPaymentOptions,
       },
     });
 
-    // Provision physical spring coils (Inventory slots)
+    // Provision physical spring coils as DISABLED until configured with a product
     const springsData = [];
     for (let i = 1; i <= springCount; i++) {
       springsData.push({
         machine_id: machine.id,
         spring_number: i,
+        is_enabled: false,
         capacity: 10,
-        current_stock: 10,
+        current_stock: 0,
         item_number: i,
-        price: 5.0,
-        status: 'READY',
+        price: 0.0,
+        status: 'DISABLED',
       });
     }
 
@@ -386,12 +505,32 @@ export class MachineService {
 
     await this.checkMachineHierarchyAccess(machine, updaterId);
 
+    const allowedConnectivity = ['4G', 'BLE', 'WIFI', 'LAN'];
+    const nextConnectivity =
+      params.connectivity !== undefined
+        ? allowedConnectivity.includes(params.connectivity.trim().toUpperCase())
+          ? params.connectivity.trim().toUpperCase()
+          : undefined
+        : undefined;
+
+    const updateData = {
+      ...(params.machine_name !== undefined ? { machine_name: params.machine_name.trim() } : {}),
+      ...(params.machine_type !== undefined ? { machine_type: params.machine_type.trim() || 'VNDUPI' } : {}),
+      ...(params.model_type !== undefined ? { model_type: params.model_type } : {}),
+      ...(params.location !== undefined ? { location: params.location?.trim() || null } : {}),
+      ...(params.description !== undefined ? { description: params.description?.trim() || null } : {}),
+      ...(nextConnectivity !== undefined ? { connectivity: nextConnectivity } : {}),
+      ...(params.image_url !== undefined ? { image_url: params.image_url?.trim() || null } : {}),
+      ...(params.status !== undefined ? { status: params.status } : {}),
+      ...(params.assigned_user_id !== undefined
+        ? { assigned_user_id: params.assigned_user_id ? Number(params.assigned_user_id) : null }
+        : {}),
+      updated_by: updaterId,
+    };
+
     const updated = await prisma.machine.update({
       where: { id },
-      data: {
-        ...params,
-        updated_by: updaterId,
-      },
+      data: updateData,
       include: { config: true, springs: true },
     });
 
@@ -568,11 +707,12 @@ export class MachineService {
           missingSprings.push({
             machine_id: id,
             spring_number: i,
+            is_enabled: false,
             capacity: 10,
-            current_stock: 10,
+            current_stock: 0,
             item_number: i,
-            price: 5.0,
-            status: 'READY',
+            price: 0.0,
+            status: 'DISABLED',
           });
         }
       }
@@ -712,7 +852,13 @@ export class MachineService {
   async updateStaticQr(
     machineDbId: number,
     requestingUserId?: number,
-    overrides?: { static_qr_url?: string; upi_category?: number; payment_detail_id?: number | null }
+    overrides?: {
+      static_qr_url?: string;
+      qr_code_id?: string;
+      store_id?: string;
+      upi_category?: number;
+      payment_detail_id?: number | null;
+    }
   ) {
     const machine = await prisma.machine.findUnique({
       where: { id: machineDbId },
@@ -725,21 +871,7 @@ export class MachineService {
     }
 
     const existingPayOpts = (machine.config?.payment_options as any) || {};
-    const mergedPayOpts = {
-      ...existingPayOpts,
-      ...(overrides?.static_qr_url !== undefined ? { static_qr_url: overrides.static_qr_url } : {}),
-      ...(overrides?.upi_category !== undefined ? { upi_category: Number(overrides.upi_category) } : {}),
-      ...(overrides?.payment_detail_id !== undefined ? { payment_detail_id: overrides.payment_detail_id } : {}),
-    };
-
-    if (overrides && machine.config) {
-      await prisma.machineConfig.update({
-        where: { machine_id: machineDbId },
-        data: { payment_options: mergedPayOpts },
-      });
-    }
-
-    const upiCategory = Number(mergedPayOpts.upi_category || 155);
+    const upiCategory = Number(overrides?.upi_category ?? existingPayOpts.upi_category ?? 155);
     const isStatic = upiCategory === 155 || upiCategory === 158;
 
     if (!isStatic) {
@@ -747,8 +879,22 @@ export class MachineService {
         success: false,
         qr_url: '',
         machine_id: machine.machine_id,
-        message: `Machine is configured for Dynamic UPI (${upiCategory === 156 ? '156 - Dynamic M1 Hex' : '157 - Dynamic M2 String'}). Static QR is only pushed when Static UPI (155 Static Mono / 158 Static Color) is enabled.`,
+        message: `Machine is configured for Dynamic UPI (${upiCategory === 156 ? '156 - Dynamic Mono' : '157 - Dynamic Color'}). Static QR is only pushed when Static UPI (155 Static Mono / 158 Static Color) is enabled.`,
       };
+    }
+
+    const mergedPayOpts = {
+      ...existingPayOpts,
+      ...(overrides?.static_qr_url !== undefined ? { static_qr_url: overrides.static_qr_url } : {}),
+      ...(overrides?.qr_code_id !== undefined ? { qr_code_id: overrides.qr_code_id } : {}),
+      ...(overrides?.store_id !== undefined ? { store_id: overrides.store_id } : {}),
+    };
+
+    if (overrides && machine.config) {
+      await prisma.machineConfig.update({
+        where: { machine_id: machineDbId },
+        data: { payment_options: mergedPayOpts },
+      });
     }
 
     const result = await publishStaticQrToMachine(machine.id, machine.machine_id, machine.vendor_id, upiCategory);

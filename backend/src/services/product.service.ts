@@ -225,6 +225,14 @@ export class ProductService {
       data: updateData,
     });
 
+    // Keep linked machine springs' price synced when product price changes
+    if (updateData.price !== undefined) {
+      await prisma.machineSpring.updateMany({
+        where: { product_id: id },
+        data: { price: updated.price },
+      });
+    }
+
     eventPublisher.publish({
       event: REALTIME_EVENTS.PRODUCT_UPDATED,
       entity: 'PRODUCT',

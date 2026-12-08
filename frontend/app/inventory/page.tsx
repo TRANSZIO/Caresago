@@ -4,13 +4,13 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { MachineIcon } from '../../components/common/MachineIcon';
 import { vendingService } from '../../services/vending.service';
 import { isMachineHeartbeatLive } from '../../lib/constants';
 import { MachineSpringItem, ProductItem } from '../../types/vending';
 import {
   Layers,
   RefreshCw,
-  Cpu,
   Package,
   PlusCircle,
   Sliders,
@@ -315,7 +315,7 @@ export default function InventoryPage() {
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-md flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-3 w-full sm:w-auto">
             <div className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-teal-600 dark:text-teal-400 shrink-0">
-              <Cpu className="h-4 w-4" />
+              <MachineIcon className="h-4 w-4" />
             </div>
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300 shrink-0">
               Select Vending Unit:

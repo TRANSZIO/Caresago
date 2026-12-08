@@ -9,7 +9,6 @@ import { vendingService } from '../../services/vending.service';
 import { MachineItem } from '../../types/vending';
 import { useAuth } from '../../providers/AuthProvider';
 import {
-  Cpu,
   Plus,
   RefreshCw,
   Search,
@@ -27,10 +26,12 @@ import {
   X,
 } from 'lucide-react';
 import { SpiralIcon } from '../../components/common/SpiralIcon';
+import { MachineIcon } from '../../components/common/MachineIcon';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { usePermission } from '../../hooks/usePermission';
 import { PERMISSIONS, isMachineHeartbeatLive } from '../../lib/constants';
+import { resolveMediaUrl } from '../../lib/media';
 
 export default function MachinesPage() {
   const router = useRouter();
@@ -47,7 +48,11 @@ export default function MachinesPage() {
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [connectionFilter, setConnectionFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [productModeFilter, setProductModeFilter] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState('');
+  const [connectivityFilter, setConnectivityFilter] = useState('');
   const [currentTime, setCurrentTime] = useState(Date.now());
 
   useEffect(() => {
@@ -84,13 +89,29 @@ export default function MachinesPage() {
 
   // Fetch Machines List
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ['machines', { page, pageSize, search: debouncedSearch, statusFilter }],
+    queryKey: [
+      'machines',
+      {
+        page,
+        pageSize,
+        search: debouncedSearch,
+        connectionFilter,
+        statusFilter,
+        productModeFilter,
+        paymentFilter,
+        connectivityFilter,
+      },
+    ],
     queryFn: () =>
       vendingService.listMachines({
         page,
         limit: pageSize,
         search: debouncedSearch.trim() || undefined,
+        connection: connectionFilter || undefined,
         status: statusFilter || undefined,
+        productMode: productModeFilter || undefined,
+        paymentType: paymentFilter || undefined,
+        connectivity: connectivityFilter || undefined,
       }),
   });
 
@@ -128,14 +149,14 @@ export default function MachinesPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
-              <Cpu className="h-5 w-5" />
+              <MachineIcon className="h-5 w-5" />
             </div>
             <div>
               <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight m-0">
                 Machines
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Machines Overall view
+                Vending Assets Overall View
               </p>
             </div>
           </div>
@@ -166,7 +187,7 @@ export default function MachinesPage() {
           {/* Filter Toolbar */}
           <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row gap-3 items-start md:items-center justify-between bg-slate-50/50 dark:bg-slate-800/20 backdrop-blur-md">
             <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto">
-              <div className="relative w-full md:w-80 group">
+              <div className="relative w-full md:w-60 group">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-teal-500 transition-colors" />
                 <input
                   type="text"
@@ -193,6 +214,21 @@ export default function MachinesPage() {
                 )}
               </div>
 
+              {/* Connection Filter: Online / Offline separate */}
+              <select
+                value={connectionFilter}
+                onChange={(e) => {
+                  setConnectionFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500"
+              >
+                <option value="">All Status</option>
+                <option value="ONLINE">Online</option>
+                <option value="OFFLINE">Offline</option>
+              </select>
+
+              {/* Operational Status Filter: Active / Inactive separate */}
               <select
                 value={statusFilter}
                 onChange={(e) => {
@@ -201,19 +237,65 @@ export default function MachinesPage() {
                 }}
                 className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500"
               >
-                <option value="">All Statuses</option>
-                <option value="ONLINE">Online</option>
-                <option value="OFFLINE">Offline</option>
+                <option value="">Machine State</option>
                 <option value="ACTIVE">Active</option>
-                <option value="MAINTENANCE">Maintenance</option>
+                <option value="INACTIVE">Inactive</option>
               </select>
 
-              {(search || statusFilter) && (
+              {/* Product Mode Filter: Single / Multiproduct */}
+              <select
+                value={productModeFilter}
+                onChange={(e) => {
+                  setProductModeFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500"
+              >
+                <option value="">All Modes</option>
+                <option value="SINGLE">Single</option>
+                <option value="MULTI">Multi</option>
+              </select>
+
+              {/* Payment Filter: Free / Payment */}
+              <select
+                value={paymentFilter}
+                onChange={(e) => {
+                  setPaymentFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500"
+              >
+                <option value="">All Payment</option>
+                <option value="FREE">Free</option>
+                <option value="PAYMENT">Payment</option>
+              </select>
+
+              {/* Connectivity Filter: 4G / BLE / WIFI / LAN */}
+              <select
+                value={connectivityFilter}
+                onChange={(e) => {
+                  setConnectivityFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500"
+              >
+                <option value="">Connectivity</option>
+                <option value="4G">4G</option>
+                <option value="BLE">BLE</option>
+                <option value="WIFI">WIFI</option>
+                <option value="LAN">LAN</option>
+              </select>
+
+              {(search || connectionFilter || statusFilter || productModeFilter || paymentFilter || connectivityFilter) && (
                 <button
                   onClick={() => {
                     setSearch('');
                     setDebouncedSearch('');
+                    setConnectionFilter('');
                     setStatusFilter('');
+                    setProductModeFilter('');
+                    setPaymentFilter('');
+                    setConnectivityFilter('');
                     setPage(1);
                   }}
                   className="inline-flex items-center gap-1 h-9 px-3 text-xs font-semibold text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
@@ -223,16 +305,6 @@ export default function MachinesPage() {
                   <span>Reset</span>
                 </button>
               )}
-            </div>
-
-            <div className="flex items-center gap-2 w-full md:w-auto justify-end">
-              <button
-                onClick={() => refetch()}
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 hover:border-teal-500 transition-all cursor-pointer"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>Refresh</span>
-              </button>
             </div>
           </div>
 
@@ -245,7 +317,7 @@ export default function MachinesPage() {
               </div>
             ) : !data?.items || data.items.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 gap-3 text-slate-400">
-                <Cpu className="h-12 w-12 text-slate-300 dark:text-slate-700" />
+                <MachineIcon className="h-12 w-12 text-slate-300 dark:text-slate-700" />
                 <p className="text-sm font-bold text-slate-800 dark:text-slate-200">No Machines Found</p>
                 <p className="text-xs text-slate-500 max-w-sm text-center">
                   Register your first smart vending machine or adjust your search filter criteria.
@@ -291,12 +363,12 @@ export default function MachinesPage() {
                               <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-teal-600 dark:text-teal-400 overflow-hidden">
                                 {m.image_url ? (
                                   <img
-                                    src={m.image_url}
+                                    src={resolveMediaUrl(m.image_url)}
                                     alt={m.machine_name}
                                     className="w-full h-full object-cover"
                                   />
                                 ) : (
-                                  <Cpu className="h-4 w-4" />
+                                  <MachineIcon className="h-4 w-4" />
                                 )}
                               </div>
                               <span
@@ -329,8 +401,16 @@ export default function MachinesPage() {
 
                         {/* Mode */}
                         <td className="py-3 px-4">
-                          <span className="font-semibold text-slate-600 dark:text-slate-300 text-xs">
-                            {m.config?.product_mode || 'MULTI'}</span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300 text-xs">
+                              {m.config?.product_mode || 'MULTI'}
+                            </span>
+                            {m.connectivity && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300">
+                                {m.connectivity}
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Location */}

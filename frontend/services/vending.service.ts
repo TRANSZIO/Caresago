@@ -14,6 +14,10 @@ export const vendingService = {
     limit?: number;
     search?: string;
     status?: string;
+    connection?: string;
+    productMode?: string;
+    paymentType?: string;
+    connectivity?: string;
   }): Promise<{ items: MachineItem[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> {
     const res = await apiClient.get('/machines', { params });
     return res.data.data;
@@ -32,10 +36,38 @@ export const vendingService = {
     model_type?: string;
     location?: string;
     description?: string;
+    connectivity?: string;
     image_url?: string;
     assigned_user_id?: number;
     product_mode?: 'SINGLE' | 'MULTI';
     spring_count?: number;
+    spring_support?: number;
+    item_vend_select?: number;
+    quantity_max?: number;
+    auto_vend?: boolean;
+    motor_feedback?: boolean;
+    drop_sensor?: boolean;
+    stock_visible?: boolean;
+    stock_check?: boolean;
+    error_auto?: boolean;
+    error_timeout?: number;
+    heartbeat_time?: number;
+    admin_flag?: number;
+    user_flag?: number;
+    payment_options?: {
+      payment_type?: string;
+      free_vend?: boolean;
+      upi?: boolean;
+      coin?: boolean;
+      cash?: boolean;
+      rfid?: boolean;
+      upi_category?: number;
+      qr_format?: 'STRING' | 'ARRAY';
+      payment_detail_id?: number | null;
+      static_qr_url?: string | null;
+      qr_code_id?: string | null;
+      store_id?: string | null;
+    };
   }): Promise<MachineItem> {
     const res = await apiClient.post('/machines', payload);
     return res.data.data;
@@ -79,7 +111,13 @@ export const vendingService = {
 
   async updateStaticQr(
     id: number,
-    payload?: { static_qr_url?: string; upi_category?: number; payment_detail_id?: number | null }
+    payload?: {
+      static_qr_url?: string;
+      qr_code_id?: string;
+      store_id?: string;
+      upi_category?: number;
+      payment_detail_id?: number | null;
+    }
   ): Promise<{ success: boolean; qr_url: string; message: string }> {
     const res = await apiClient.post(`/machines/${id}/update-static-qr`, payload || {});
     return res.data.data;
@@ -173,8 +211,11 @@ export const vendingService = {
     return res.data.data;
   },
 
-  async refillAllSprings(machineId: number): Promise<{ success: boolean; message: string }> {
-    const res = await apiClient.post(`/inventory/machines/${machineId}/refill-all`);
+  async refillAllSprings(
+    machineId: number,
+    items?: Array<{ spring_id?: number; spring_number?: number; current_stock: number }>
+  ): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.post(`/inventory/machines/${machineId}/refill-all`, items ? { items } : {});
     return res.data.data;
   },
 
@@ -192,10 +233,113 @@ export const vendingService = {
     endDate?: string;
   }): Promise<{
     items: TransactionItem[];
-    summary?: { totalRevenue: number; successCount: number };
+    summary?: {
+      grossRevenue: number;
+      netRevenue: number;
+      refundedAmount: number;
+      totalRevenue: number;
+      successCount: number;
+      refundCount: number;
+    };
     pagination: { page: number; limit: number; total: number; totalPages: number };
   }> {
     const res = await apiClient.get('/transactions', { params });
+    return res.data.data;
+  },
+
+  async getTransactionSummary(params?: {
+    machineIds?: string;
+    startDate?: string;
+    endDate?: string;
+  }): Promise<{
+    grossRevenue: number;
+    netRevenue: number;
+    refundedAmount: number;
+    totalRevenue: number;
+    successCount: number;
+    refundCount: number;
+    totalTransactions: number;
+  }> {
+    const res = await apiClient.get('/transactions/summary', { params });
+    return res.data.data;
+  },
+
+  async getDashboardAnalytics(days: number = 14): Promise<{
+    topSellingProducts: Array<{
+      productId: number | null;
+      name: string;
+      productCode: string;
+      category: string | null;
+      imageUrl: string | null;
+      unitsSold: number;
+      transactionCount: number;
+      revenue: number;
+    }>;
+    topSellingMachines: Array<{
+      machineDbId: number;
+      machineId: string;
+      machineName: string;
+      location: string | null;
+      isOnline: boolean;
+      transactionCount: number;
+      successCount: number;
+      refundCount: number;
+      unitsSold: number;
+      grossRevenue: number;
+      netRevenue: number;
+    }>;
+    paymentBreakdown: Array<{
+      method: string;
+      count: number;
+      successCount: number;
+      revenue: number;
+      percentage: number;
+    }>;
+    salesTrend: Array<{
+      date: string;
+      label: string;
+      grossRevenue: number;
+      netRevenue: number;
+      refundedAmount: number;
+      transactionCount: number;
+      successCount: number;
+    }>;
+    downtimeMetrics: {
+      connectedSeconds: number;
+      disconnectedSeconds: number;
+      totalSeconds: number;
+      uptimeRatio: number;
+      downtimeRatio: number;
+      machines: Array<{
+        machineDbId: number;
+        machineId: string;
+        machineName: string;
+        isOnline: boolean;
+        connectedSeconds: number;
+        disconnectedSeconds: number;
+        uptimeRatio: number;
+        downtimeRatio: number;
+        hasTelemetry?: boolean;
+      }>;
+    };
+    vennMetrics: {
+      totalMachines: number;
+      salesCount: number;
+      performanceCount: number;
+      healthCount: number;
+      regions: {
+        onlySales: number;
+        onlyPerformance: number;
+        onlyHealth: number;
+        salesAndPerformance: number;
+        salesAndHealth: number;
+        performanceAndHealth: number;
+        allThree: number;
+        inactiveCount: number;
+      };
+    };
+  }> {
+    const res = await apiClient.get('/transactions/analytics', { params: { days } });
     return res.data.data;
   },
 

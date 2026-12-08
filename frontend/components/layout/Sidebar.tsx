@@ -8,6 +8,7 @@ import { cn } from '../../lib/utils';
 import { usePermission } from '../../hooks/usePermission';
 import { useLayout } from './LayoutContext';
 import { PERMISSIONS } from '../../lib/constants';
+import { MachineIcon } from '../common/MachineIcon';
 import {
   LayoutDashboard,
   Users,
@@ -17,7 +18,6 @@ import {
   FileText,
   ChevronLeft,
   ChevronRight,
-  Cpu,
   Package,
   ShoppingCart,
   AlertTriangle,
@@ -34,7 +34,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { title: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-  { title: 'Machines', href: '/machines', icon: Cpu, permission: PERMISSIONS.MACHINE_VIEW },
+  { title: 'Machines', href: '/machines', icon: MachineIcon, permission: PERMISSIONS.MACHINE_VIEW },
   { title: 'Products', href: '/products', icon: Package, permission: PERMISSIONS.PRODUCT_VIEW },
   { title: 'Transactions', href: '/transactions', icon: ShoppingCart, permission: PERMISSIONS.TRANSACTION_VIEW },
   { title: 'Alarms - Warnings', href: '/errors', icon: AlertTriangle, permission: PERMISSIONS.ERROR_VIEW },
@@ -117,7 +117,7 @@ export function Sidebar() {
             title="VendSago Vending"
           >
             {/* VendSago Square Icon Mark */}
-            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white dark:bg-slate-800 p-1 border border-slate-200/80 dark:border-slate-700/80 shadow-sm transition-transform duration-200 hover:scale-105">
+            <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white dark:bg-slate-800 p-1 border border-slate-200/80 dark:border-slate-700/80 shadow-sm transition-transform duration-200 hover:scale-105">
               <Image
                 src="/logo/vendsago-icon.png"
                 alt="VendSago Icon"
@@ -131,7 +131,7 @@ export function Sidebar() {
 
             {/* VendSago Brand Text Logo for Expanded State */}
             {!isCollapsed && (
-              <div className="relative h-7 w-32 flex items-center">
+              <div className="relative h-10 w-46 flex items-center">
                 {/* Light mode brand name */}
                 <Image
                   src="/logo/vendsago-name.png"
