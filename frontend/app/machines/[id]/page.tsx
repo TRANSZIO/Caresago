@@ -138,7 +138,6 @@ function MachineDetailsContent() {
 
   // Spring Assignment Modal
   const [editingSpring, setEditingSpring] = useState<MachineSpringItem | null>(null);
-  const [springNumber, setSpringNumber] = useState<number>(1);
   const [springProductId, setSpringProductId] = useState<number | ''>('');
   const [springCapacity, setSpringCapacity] = useState<number>(10);
   const [springStock, setSpringStock] = useState<number>(10);
@@ -581,7 +580,6 @@ function MachineDetailsContent() {
 
   const openSpringEditModal = (spring: MachineSpringItem) => {
     setEditingSpring(spring);
-    setSpringNumber(Math.max(1, spring.spring_number || 1));
     setSpringProductId(spring.product_id || '');
     setSpringCapacity(spring.capacity || 10);
     setSpringStock(spring.current_stock ?? 0);
@@ -631,7 +629,7 @@ function MachineDetailsContent() {
 
   const openSingleRefillModal = (spring: MachineSpringItem) => {
     setRefillTargetSpring(spring);
-    setRefillQuantity(spring.capacity || 10);
+    setRefillQuantity(spring.current_stock ?? 0);
   };
 
   const openRefillAllModal = () => {
@@ -640,7 +638,7 @@ function MachineDetailsContent() {
     );
     const initialMap: Record<number, number> = {};
     for (const s of enabled) {
-      initialMap[s.id] = s.capacity || 10;
+      initialMap[s.id] = s.current_stock ?? 0;
     }
     setRefillAllStocks(initialMap);
     setRefillAllModalOpen(true);
@@ -652,7 +650,7 @@ function MachineDetailsContent() {
     updateSpringMutation.mutate({
       springId: editingSpring.id,
       payload: {
-        spring_number: Math.max(1, Number(springNumber)),
+        spring_number: editingSpring.spring_number,
         product_id: springProductId ? Number(springProductId) : null,
         capacity: Math.max(1, Number(springCapacity)),
         low_stock: Math.max(0, Number(springLowStock)),
@@ -2170,7 +2168,7 @@ function MachineDetailsContent() {
       {/* Modal: Edit Spiral Product & Stock Slot */}
       {editingSpring && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl p-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl p-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400">
                 <SpiralIcon className="h-5 w-5" />
@@ -2187,92 +2185,77 @@ function MachineDetailsContent() {
             </div>
 
             <form onSubmit={handleSpringSave} className="mt-4 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Spring Number (#)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={60}
-                    value={springNumber}
-                    onChange={(e) => setSpringNumber(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Assigned Product
-                  </label>
-                  <select
-                    value={springProductId}
-                    onChange={(e) => {
-                      const val = e.target.value ? Number(e.target.value) : '';
-                      setSpringProductId(val);
-                      if (val) {
-                        const selectedProd = productsData?.items?.find((p) => p.id === val);
-                        if (selectedProd) {
-                          if (selectedProd.price !== undefined && selectedProd.price !== null) {
-                            setSpringPrice(Number(selectedProd.price));
-                          }
-                          setSpringItemNumber(
-                            selectedProd.item_number ??
-                              extractItemNumberFromProduct(selectedProd.product_code, springNumber)
-                          );
+              <div>
+                <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5">
+                  Assigned Product
+                </label>
+                <select
+                  value={springProductId}
+                  onChange={(e) => {
+                    const val = e.target.value ? Number(e.target.value) : '';
+                    setSpringProductId(val);
+                    if (val) {
+                      const selectedProd = productsData?.items?.find((p) => p.id === val);
+                      if (selectedProd) {
+                        if (selectedProd.price !== undefined && selectedProd.price !== null) {
+                          setSpringPrice(Number(selectedProd.price));
                         }
-                        if (!springProductId) {
-                          setSpringIsEnabled(true);
-                        }
-                      } else {
-                        setSpringIsEnabled(false);
-                        setSpringPrice(0);
-                        setSpringItemNumber(springNumber);
+                        setSpringItemNumber(
+                          selectedProd.item_number ??
+                            extractItemNumberFromProduct(selectedProd.product_code, editingSpring.spring_number)
+                        );
                       }
-                    }}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
-                  >
-                    <option value="">-- No Product Assigned --</option>
-                    {productsData?.items?.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.product_code}) - ₹{Number(p.price).toFixed(2)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                      if (!springProductId) {
+                        setSpringIsEnabled(true);
+                      }
+                    } else {
+                      setSpringIsEnabled(false);
+                      setSpringPrice(0);
+                      setSpringItemNumber(editingSpring.spring_number);
+                    }
+                  }}
+                  className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                >
+                  <option value="">-- No Product Assigned --</option>
+                  {productsData?.items?.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.product_code}) - ₹{Number(p.price).toFixed(2)}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Item Number Code (From Product)
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
+                    Item Number
                   </label>
                   <input
                     type="number"
                     value={springItemNumber}
                     readOnly
                     disabled
-                    className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 font-bold cursor-not-allowed"
+                    className="w-full h-10 px-3 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 font-bold cursor-not-allowed"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Dispense Price (₹) (From Product)
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
+                    Price (₹)
                   </label>
                   <input
                     type="number"
                     value={springPrice}
                     readOnly
                     disabled
-                    className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 font-mono font-bold cursor-not-allowed"
+                    className="w-full h-10 px-3 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 font-mono font-bold cursor-not-allowed"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Capacity
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
+                    Stock Capacity
                   </label>
                   <input
                     type="number"
@@ -2280,11 +2263,11 @@ function MachineDetailsContent() {
                     max={100}
                     value={springCapacity}
                     onChange={(e) => setSpringCapacity(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                     Low Stock Alert
                   </label>
                   <input
@@ -2293,7 +2276,7 @@ function MachineDetailsContent() {
                     max={springCapacity}
                     value={springLowStock}
                     onChange={(e) => setSpringLowStock(Math.max(0, Number(e.target.value)))}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-bold text-amber-600 dark:text-amber-400"
+                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-bold text-amber-600 dark:text-amber-400"
                   />
                 </div>
               </div>
@@ -2342,7 +2325,7 @@ function MachineDetailsContent() {
       {/* Modal: Create New Spiral (Starts >= 1, ACK-gated single JSON) */}
       {createSpringModalOpen && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl p-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl p-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400">
                 <SpiralIcon className="h-5 w-5" />
@@ -2359,9 +2342,9 @@ function MachineDetailsContent() {
             </div>
 
             <form onSubmit={handleCreateSpringSubmit} className="mt-4 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                     Spiral Number (# &ge; 1)
                   </label>
                   <input
@@ -2370,11 +2353,11 @@ function MachineDetailsContent() {
                     max={60}
                     value={newSpringNumber}
                     onChange={(e) => setNewSpringNumber(Math.max(1, Number(e.target.value)))}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold"
+                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                     Assigned Product
                   </label>
                   <select
@@ -2402,7 +2385,7 @@ function MachineDetailsContent() {
                         setNewSpringItemNumber(newSpringNumber);
                       }
                     }}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                   >
                     <option value="">-- No Product Assigned --</option>
                     {productsData?.items?.map((p) => (
@@ -2414,10 +2397,10 @@ function MachineDetailsContent() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Item Number Code {newSpringProductId ? '(From Product)' : ''}
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
+                    Item Number {newSpringProductId ? '(From Product)' : ''}
                   </label>
                   <input
                     type="number"
@@ -2426,7 +2409,7 @@ function MachineDetailsContent() {
                     readOnly={Boolean(newSpringProductId)}
                     disabled={Boolean(newSpringProductId)}
                     onChange={(e) => setNewSpringItemNumber(Math.max(1, Number(e.target.value)))}
-                    className={`w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl font-bold ${
+                    className={`w-full h-10 px-3 border border-slate-200 dark:border-slate-700 rounded-xl font-bold ${
                       newSpringProductId
                         ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 cursor-not-allowed'
                         : 'bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-teal-500'
@@ -2434,8 +2417,8 @@ function MachineDetailsContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Dispense Price (₹) {newSpringProductId ? '(From Product)' : ''}
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
+                    Dispense Price ₹ {newSpringProductId ? '(From Product)' : ''}
                   </label>
                   <input
                     type="number"
@@ -2445,7 +2428,7 @@ function MachineDetailsContent() {
                     readOnly={Boolean(newSpringProductId)}
                     disabled={Boolean(newSpringProductId)}
                     onChange={(e) => setNewSpringPrice(Number(e.target.value))}
-                    className={`w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold ${
+                    className={`w-full h-10 px-3 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold ${
                       newSpringProductId
                         ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 cursor-not-allowed'
                         : 'bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-teal-500'
@@ -2454,9 +2437,9 @@ function MachineDetailsContent() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-4 items-end">
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                     Capacity
                   </label>
                   <input
@@ -2465,11 +2448,11 @@ function MachineDetailsContent() {
                     max={100}
                     value={newSpringCapacity}
                     onChange={(e) => setNewSpringCapacity(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                     Initial Stock
                   </label>
                   <input
@@ -2478,11 +2461,11 @@ function MachineDetailsContent() {
                     max={newSpringCapacity}
                     value={newSpringStock}
                     onChange={(e) => setNewSpringStock(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold text-teal-600 dark:text-teal-400"
+                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-bold text-teal-600 dark:text-teal-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                  <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                     Low Stock Alert
                   </label>
                   <input
@@ -2491,7 +2474,7 @@ function MachineDetailsContent() {
                     max={newSpringCapacity}
                     value={newSpringLowStock}
                     onChange={(e) => setNewSpringLowStock(Math.max(0, Number(e.target.value)))}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-bold text-amber-600 dark:text-amber-400"
+                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-bold text-amber-600 dark:text-amber-400"
                   />
                 </div>
               </div>
@@ -2856,7 +2839,7 @@ function MachineDetailsContent() {
               {(machine.springs || [])
                 .filter((s) => s.spring_number >= 1 && s.is_enabled && Boolean(s.product_id || s.product))
                 .map((s) => {
-                  const val = refillAllStocks[s.id] ?? s.capacity;
+                  const val = refillAllStocks[s.id] ?? s.current_stock ?? 0;
                   return (
                     <div
                       key={s.id}
@@ -2878,7 +2861,7 @@ function MachineDetailsContent() {
                           onClick={() =>
                             setRefillAllStocks((prev) => ({
                               ...prev,
-                              [s.id]: Math.max(0, (prev[s.id] ?? s.capacity) - 1),
+                              [s.id]: Math.max(0, (prev[s.id] ?? s.current_stock ?? 0) - 1),
                             }))
                           }
                           disabled={val <= 0}
@@ -2907,7 +2890,7 @@ function MachineDetailsContent() {
                           onClick={() =>
                             setRefillAllStocks((prev) => ({
                               ...prev,
-                              [s.id]: Math.min(s.capacity, (prev[s.id] ?? s.capacity) + 1),
+                              [s.id]: Math.min(s.capacity, (prev[s.id] ?? s.current_stock ?? 0) + 1),
                             }))
                           }
                           disabled={val >= s.capacity}
@@ -2938,7 +2921,7 @@ function MachineDetailsContent() {
                     .map((s) => ({
                       spring_id: s.id,
                       spring_number: s.spring_number,
-                      current_stock: refillAllStocks[s.id] ?? s.capacity,
+                      current_stock: refillAllStocks[s.id] ?? s.current_stock ?? 0,
                     }));
                   refillAllMutation.mutate(items);
                 }}

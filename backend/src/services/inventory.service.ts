@@ -215,7 +215,7 @@ export class InventoryService {
       {
         spring_number: springNumber,
         is_enabled: isEnabled,
-        current_stock: currentStock,
+        capacity,
         low_stock: lowStock,
         item_number: itemNumber,
         price,
@@ -293,25 +293,10 @@ export class InventoryService {
       await this.checkHierarchyAccessForMachine(spring.machine, updaterId);
     }
 
-    const targetSpringNumber = params.spring_number !== undefined
-      ? Number(params.spring_number)
-      : spring.spring_number;
+    const targetSpringNumber = spring.spring_number;
 
-    if (!Number.isInteger(targetSpringNumber) || targetSpringNumber < 1) {
-      throw new Error('Spiral number must always be an integer starting from 1.');
-    }
-
-    if (targetSpringNumber !== spring.spring_number) {
-      const conflict = await prisma.machineSpring.findFirst({
-        where: {
-          machine_id: spring.machine_id,
-          spring_number: targetSpringNumber,
-          id: { not: springId },
-        },
-      });
-      if (conflict) {
-        throw new Error(`Spiral #${targetSpringNumber} already exists on this machine.`);
-      }
+    if (params.spring_number !== undefined && Number(params.spring_number) !== spring.spring_number) {
+      throw new Error('Spring number cannot be modified.');
     }
 
     const targetCapacity = params.capacity !== undefined ? Math.max(1, Number(params.capacity)) : spring.capacity;
@@ -363,7 +348,7 @@ export class InventoryService {
       {
         spring_number: targetSpringNumber,
         is_enabled: targetEnabled,
-        current_stock: targetStock,
+        capacity: targetCapacity,
         low_stock: targetLowStock,
         item_number: targetItemNumber,
         price: targetPrice,
@@ -435,7 +420,7 @@ export class InventoryService {
       {
         spring_number: spring.spring_number,
         is_enabled: false,
-        current_stock: 0,
+        capacity: spring.capacity,
         low_stock: spring.low_stock,
         item_number: spring.item_number,
         price: Number(spring.price ?? 0),

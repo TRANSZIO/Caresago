@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import { prisma } from '../config/database';
 import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
@@ -601,13 +602,86 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
   };
 }
 
+const QR_LCD_ACTIVE_SIZE = 50;
+const QR_LCD_ROWS = 50;
+const QR_LCD_BYTES_PER_ROW = 7; // 56 bits wide -> cols 0-49 active, cols 50-55 padded with 0s (7 * 50 = 350 bytes)
+
+/**
+ * Encodes a QR link/string into a 56 x 50 1-bit monochrome LCD bitmap array (350 integers).
+ * Follows the vendsago_lite module-to-byte packing format:
+ * - ERROR_CORRECT_L, border = 0 (raw QR modules)
+ * - 50 x 50 active QR area inside 56 x 50 bitmap (columns 50-55 padded with 0s)
+ * - MSB-first, 1 = black, 0 = white, 7 bytes/row x 50 rows = 350 bytes.
+ */
+export function encodeQrToLcdBitmap56x50(qrText: string): number[] {
+  const qr = QRCode.create(qrText, { errorCorrectionLevel: 'L' });
+  const size = qr.modules.size;
+  const data = qr.modules.data;
+
+  const grid: number[][] = Array.from({ length: QR_LCD_ROWS }, () =>
+    new Array<number>(QR_LCD_ACTIVE_SIZE).fill(0)
+  );
+
+  if (size <= QR_LCD_ACTIVE_SIZE) {
+    const offset = Math.floor((QR_LCD_ACTIVE_SIZE - size) / 2);
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (data[r * size + c]) {
+          grid[offset + r][offset + c] = 1;
+        }
+      }
+    }
+  } else {
+    for (let y = 0; y < QR_LCD_ROWS; y++) {
+      const srcR = Math.floor((y * size) / QR_LCD_ACTIVE_SIZE);
+      for (let x = 0; x < QR_LCD_ACTIVE_SIZE; x++) {
+        const srcC = Math.floor((x * size) / QR_LCD_ACTIVE_SIZE);
+        if (data[srcR * size + srcC]) {
+          grid[y][x] = 1;
+        }
+      }
+    }
+  }
+
+  const bytes: number[] = [];
+  for (let y = 0; y < QR_LCD_ROWS; y++) {
+    for (let b = 0; b < QR_LCD_BYTES_PER_ROW; b++) {
+      let val = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const x = b * 8 + bit;
+        const p = x < QR_LCD_ACTIVE_SIZE ? grid[y][x] : 0;
+        val = (val << 1) | p;
+      }
+      bytes.push(val);
+    }
+  }
+
+  return bytes;
+}
+
+/**
+ * Formats 1056 QR payload by protocol mode:
+ * - 157 (Dynamic M2 String/Color) & 158 (Static Color): sends UPI string (no pixels)
+ * - 155 (Static Mono) & 156 (Dynamic M1 Hex/Mono): sends 56x50 1-bit monochrome bitmap (350-byte array)
+ */
+function buildQr1056Payload(upiUrl: string, upiCode: number): {
+  isStringType: boolean;
+  qrDataPayload: string | number[];
+} {
+  const isStringType = upiCode === 157 || upiCode === 158;
+  return {
+    isStringType,
+    qrDataPayload: isStringType ? upiUrl : encodeQrToLcdBitmap56x50(upiUrl),
+  };
+}
+
 /**
  * Handles Dynamic QR Request (1510: MCN_CONFIG):
  * Modes:
- * - 155: Static Mono (Hex array)
- * - 156: Dynamic M1 Hex/Mono (Hex array)
- * - 157: Dynamic M2 String/Color (String)
- * - 158: Static Color (String)
+ * - 155: Static Mono (56x50 monochrome bitmap, 350-byte array)
+ * - 156: Dynamic M1 Hex/Mono (56x50 monochrome bitmap, 350-byte array)
+ * - 157: Dynamic M2 String/Color (UPI string, no pixels)
+ * - 158: Static Color (UPI string, no pixels)
  *
  * Payment JSON output:
  * {
@@ -616,7 +690,7 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
  *   "1004": "VNDUPI",
  *   "1003": "1510",
  *   "1017": 5,
- *   "1056": [202, 255, 12, ...] or "upi://pay?..."
+ *   "1056": [0, ...] (350 bytes) or "upi://pay?..."
  * }
  */
 async function handleDynamicQrRequest(
@@ -648,12 +722,9 @@ async function handleDynamicQrRequest(
     merchantName
   )}&am=${price.toFixed(2)}&cu=INR&tr=${txnId}`;
 
-  // 157 (Dynamic M2 String/Color) & 158 (Static Color) are String type
-  // 155 (Static Mono) & 156 (Dynamic M1 Hex/Mono) are Hex array type (number[])
-  const isStringType = upiCode === 157 || upiCode === 158;
-  const qrDataPayload: string | number[] = isStringType
-    ? upiUrl
-    : Array.from(Buffer.from(upiUrl, 'utf-8'));
+  // 157 (Dynamic M2 String/Color) & 158 (Static Color) send UPI string;
+  // 155 (Static Mono) & 156 (Dynamic M1 Mono) send 56x50 350-byte monochrome bitmap array
+  const { isStringType, qrDataPayload } = buildQr1056Payload(upiUrl, upiCode);
 
   const paymentPayload = {
     '1002': vendorId,
@@ -693,11 +764,8 @@ export async function publishStaticQrToMachine(
     upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(merchantName)}&cu=INR`;
   }
 
-  // 157 / 158 are String type, 155 / 156 are Hex array type
-  const isStringType = upiCode === 158 || upiCode === 157;
-  const qrDataPayload: string | number[] = isStringType
-    ? upiUrl
-    : Array.from(Buffer.from(upiUrl, 'utf-8'));
+  // 157 / 158 send UPI string (no pixels); 155 / 156 send 56x50 350-byte monochrome bitmap array
+  const { isStringType, qrDataPayload } = buildQr1056Payload(upiUrl, upiCode);
 
   const paymentPayload = {
     '1002': vendorId,
@@ -735,10 +803,7 @@ export async function publishPaymentQrCommand(
   qrString: string,
   upiMode: number = 156
 ) {
-  const isStringType = upiMode === 157 || upiMode === 158;
-  const qrDataPayload: string | number[] = isStringType
-    ? qrString
-    : Array.from(Buffer.from(qrString, 'utf-8'));
+  const { isStringType, qrDataPayload } = buildQr1056Payload(qrString, upiMode);
 
   const paymentPayload = {
     '1002': vendorId,
@@ -1187,11 +1252,49 @@ export async function publishConfigModel3_Payment(
 export interface SingleSpringMqttPayload {
   spring_number: number;
   is_enabled: boolean;
-  current_stock: number;
+  capacity: number;
   low_stock?: number;
   item_number: number;
   price: number | string;
 }
+
+type SpringConfigSource = {
+  spring_number: number;
+  is_enabled: boolean;
+  capacity?: number | null;
+  item_number?: number | null;
+  price?: any;
+  low_stock?: number | null;
+  product?: { price?: any } | null;
+};
+
+/**
+ * Formats a spiral record into the 6-element MQTT 1024 tuple:
+ * [spring_number, enable (152/153), stock_capacity, item_number, price, low_stock].
+ */
+function formatSpringTuple(s: SpringConfigSource): [number, number, number, number, number, number] {
+  const rawPrice = s.product?.price ?? s.price;
+  const resolvedPrice =
+    rawPrice !== undefined && rawPrice !== null && !isNaN(Number(rawPrice))
+      ? Number(rawPrice)
+      : 0;
+
+  return [
+    s.spring_number,
+    s.is_enabled ? 152 : 153,
+    s.capacity ?? 10,
+    s.item_number ?? s.spring_number,
+    resolvedPrice,
+    s.low_stock ?? 2,
+  ];
+}
+
+const DEFAULT_FALLBACK_SPRINGS: [number, number, number, number, number, number][] = [
+  [1, 153, 10, 1, 0, 2],
+  [2, 153, 10, 2, 0, 2],
+  [3, 153, 10, 3, 0, 2],
+  [4, 153, 10, 4, 0, 2],
+];
 
 /**
  * Publishes ONLY ONE updated spiral's configuration (Model 4 / Tag 1024) as its own JSON message.
@@ -1215,18 +1318,7 @@ export async function publishSingleSpringConfig(
     '1004': machine.machine_type || 'VNDUPI',
     '1003': '1503',
     '1503': {
-      '1024': [
-        [
-          spring.spring_number,
-          spring.is_enabled ? 152 : 153,
-          spring.current_stock ?? 0,
-          spring.item_number ?? spring.spring_number,
-          spring.price !== undefined && spring.price !== null && !isNaN(Number(spring.price))
-            ? Number(spring.price)
-            : 0,
-          spring.low_stock ?? 2,
-        ],
-      ],
+      '1024': [formatSpringTuple(spring)],
     },
   };
 
@@ -1288,28 +1380,10 @@ export async function publishConfigModel4_Springs(
     (s) => s.spring_number >= 1
   );
 
-  const springConf = sourceSprings.length > 0
-    ? sourceSprings.map((s) => {
-        const rawPrice = (s as any).product?.price ?? s.price;
-        const resolvedPrice =
-          rawPrice !== undefined && rawPrice !== null && !isNaN(Number(rawPrice))
-            ? Number(rawPrice)
-            : 0;
-        return [
-          s.spring_number,
-          s.is_enabled ? 152 : 153,
-          s.current_stock ?? 0,
-          s.item_number ?? s.spring_number,
-          resolvedPrice,
-          s.low_stock ?? 2,
-        ];
-      })
-    : [
-        [1, 153, 0, 1, 0, 2],
-        [2, 153, 0, 2, 0, 2],
-        [3, 153, 0, 3, 0, 2],
-        [4, 153, 0, 4, 0, 2],
-      ];
+  const springConf =
+    sourceSprings.length > 0
+      ? sourceSprings.map(formatSpringTuple)
+      : DEFAULT_FALLBACK_SPRINGS;
 
   const payload = {
     '1002': vendorId,
@@ -1398,28 +1472,10 @@ export async function publishMachineConfiguration(
       ];
 
   const validSprings = machine.springs.filter((s) => s.spring_number >= 1);
-  const springConf = validSprings.length > 0
-    ? validSprings.map((s) => {
-        const rawPrice = s.product?.price ?? s.price;
-        const resolvedPrice =
-          rawPrice !== undefined && rawPrice !== null && !isNaN(Number(rawPrice))
-            ? Number(rawPrice)
-            : 0;
-        return [
-          s.spring_number,
-          s.is_enabled ? 152 : 153,
-          s.current_stock ?? 0,
-          s.item_number ?? s.spring_number,
-          resolvedPrice,
-          s.low_stock ?? 2,
-        ];
-      })
-    : [
-        [1, 153, 0, 1, 0, 2],
-        [2, 153, 0, 2, 0, 2],
-        [3, 153, 0, 3, 0, 2],
-        [4, 153, 0, 4, 0, 2],
-      ];
+  const springConf =
+    validSprings.length > 0
+      ? validSprings.map(formatSpringTuple)
+      : DEFAULT_FALLBACK_SPRINGS;
 
   const configPayload = {
     '1002': vendorId,

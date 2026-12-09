@@ -63,3 +63,6 @@ desktop.ini
 /scratch/
 /tmp/
 /temp/
+
+# Local Manual Testing Simulator (never push to repository)
+/backend/simulator.ts

@@ -551,7 +551,7 @@ export default function InventoryPage() {
                                 type="button"
                                 onClick={() => {
                                   setRefillingSpring(spring);
-                                  setRefillQuantity(spring.capacity);
+                                  setRefillQuantity(spring.current_stock ?? 0);
                                 }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500 text-teal-600 dark:text-teal-400 hover:text-white border border-teal-500/20 text-[11px] font-bold transition"
                               >
@@ -702,9 +702,9 @@ export default function InventoryPage() {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-3 gap-4 items-end">
                   <div>
-                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                       Capacity
                     </label>
                     <input
@@ -713,11 +713,11 @@ export default function InventoryPage() {
                       required
                       value={editCapacity}
                       onChange={(e) => setEditCapacity(parseInt(e.target.value) || 1)}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                      className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                       Current Stock
                     </label>
                     <input
@@ -726,11 +726,11 @@ export default function InventoryPage() {
                       required
                       value={editCurrentStock}
                       onChange={(e) => setEditCurrentStock(parseInt(e.target.value) || 0)}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                      className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                       Low Stock Alert
                     </label>
                     <input
@@ -739,14 +739,14 @@ export default function InventoryPage() {
                       required
                       value={editLowStock}
                       onChange={(e) => setEditLowStock(parseInt(e.target.value) || 0)}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                      className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-3 gap-4 items-end">
                   <div>
-                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                       Item Number
                     </label>
                     <input
@@ -755,11 +755,11 @@ export default function InventoryPage() {
                       required
                       value={editItemNumber}
                       onChange={(e) => setEditItemNumber(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                      className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                       Price (₹)
                     </label>
                     <input
@@ -769,17 +769,17 @@ export default function InventoryPage() {
                       required
                       value={editPrice}
                       onChange={(e) => setEditPrice(parseFloat(e.target.value) || 0)}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                      className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
                       Status
                     </label>
                     <select
                       value={editIsEnabled ? '1' : '0'}
                       onChange={(e) => setEditIsEnabled(e.target.value === '1')}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                      className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
                     >
                       <option value="1">Enabled</option>
                       <option value="0">Disabled</option>
