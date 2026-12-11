@@ -4,6 +4,7 @@ import { REALTIME_EVENTS } from '../constants/events';
 import { mqttService } from '../mqtt/mqttClient';
 import { isMachineHeartbeatOnline, getHeartbeatTimeoutMs } from '../utils/heartbeat';
 import {
+  publishConfigModel4_Springs,
   publishInventoryRefill,
   publishSingleSpringConfig,
   SingleSpringMqttPayload,
@@ -130,7 +131,14 @@ export class InventoryService {
   async getMachineInventory(machineId: number, requestingUserId?: number) {
     const machine = await prisma.machine.findUnique({
       where: { id: machineId },
-      select: { id: true, assigned_user_id: true, created_by: true, deleted_at: true },
+      select: {
+        id: true,
+        machine_id: true,
+        assigned_user_id: true,
+        created_by: true,
+        deleted_at: true,
+        config: { select: { product_mode: true } },
+      },
     });
 
     if (!machine || machine.deleted_at) {
@@ -153,6 +161,11 @@ export class InventoryService {
     const totalCurrentStock = springs.reduce((sum, s) => sum + s.current_stock, 0);
 
     return {
+      machine: {
+        id: machine.id,
+        machine_id: machine.machine_id,
+        product_mode: machine.config?.product_mode || 'MULTI',
+      },
       springs,
       summary: {
         springCount: springs.length,
@@ -190,14 +203,24 @@ export class InventoryService {
     const capacity = Math.max(1, Number(params.capacity ?? 10));
     const currentStock = Math.min(capacity, Math.max(0, Number(params.current_stock ?? 0)));
     const lowStock = Math.max(0, Number(params.low_stock ?? 2));
-    const assignedProductId = params.product_id ? Number(params.product_id) : null;
+    const isSingleMode = machine.config?.product_mode === 'SINGLE';
+    const firstSpring = machine.springs.find((s) => s.spring_number === 1);
+
+    // In Single Product mode, spirals #2..N always inherit product from Spiral #1
+    const assignedProductId =
+      isSingleMode && springNumber > 1
+        ? (firstSpring?.product_id ?? null)
+        : params.product_id
+          ? Number(params.product_id)
+          : null;
+
     if (!assignedProductId && params.is_enabled === true) {
       throw new Error('Assign a product to this spiral before enabling it.');
     }
     const isEnabled = Boolean(assignedProductId) && (params.is_enabled ?? true);
 
     let itemNumber = Math.max(1, Number(params.item_number ?? springNumber));
-    let price = Math.max(0, Number(params.price ?? 5));
+    let price = Math.max(0, Number(params.price ?? 0));
     if (assignedProductId) {
       const assignedProduct = await prisma.product.findUnique({
         where: { id: assignedProductId },
@@ -234,7 +257,7 @@ export class InventoryService {
         low_stock: lowStock,
         item_number: itemNumber,
         price,
-        product_id: params.product_id ?? null,
+        product_id: assignedProductId,
         status: !isEnabled ? 'DISABLED' : currentStock > 0 ? 'READY' : 'EMPTY',
       },
       include: { product: true },
@@ -282,7 +305,7 @@ export class InventoryService {
     const spring = await prisma.machineSpring.findUnique({
       where: { id: springId },
       include: {
-        machine: { include: { config: { select: { heartbeat_time: true } } } },
+        machine: { include: { config: { select: { heartbeat_time: true, product_mode: true } } } },
         product: { select: { product_code: true, price: true } },
       },
     });
@@ -299,12 +322,25 @@ export class InventoryService {
       throw new Error('Spring number cannot be modified.');
     }
 
+    const isSingleMode = spring.machine.config?.product_mode === 'SINGLE';
     const targetCapacity = params.capacity !== undefined ? Math.max(1, Number(params.capacity)) : spring.capacity;
     const targetStock = params.current_stock !== undefined
       ? Math.min(targetCapacity, Math.max(0, Number(params.current_stock)))
       : Math.min(targetCapacity, spring.current_stock);
     const targetLowStock = params.low_stock !== undefined ? Math.max(0, Number(params.low_stock)) : spring.low_stock;
-    const targetProductId = params.product_id !== undefined ? params.product_id : spring.product_id;
+
+    let targetProductId = params.product_id !== undefined ? params.product_id : spring.product_id;
+
+    // In Single Product mode, product assignment is exclusive to Spiral #1
+    if (isSingleMode && targetSpringNumber > 1) {
+      const firstSpring = await prisma.machineSpring.findFirst({
+        where: { machine_id: spring.machine_id, spring_number: 1 },
+      });
+      if (!firstSpring?.product_id) {
+        throw new Error('Configure a product on Spiral #1 first in Single Product mode.');
+      }
+      targetProductId = firstSpring.product_id;
+    }
 
     if (!targetProductId && params.is_enabled === true) {
       throw new Error('Assign a product to this spiral before enabling it.');
@@ -342,36 +378,133 @@ export class InventoryService {
       targetPrice = 0;
     }
 
-    // 1. Send ONLY this single updated spiral JSON and verify board ACK BEFORE saving DB changes
-    await this.sendSingleSpringAndAwaitAck(
-      spring.machine,
-      {
-        spring_number: targetSpringNumber,
-        is_enabled: targetEnabled,
-        capacity: targetCapacity,
-        low_stock: targetLowStock,
-        item_number: targetItemNumber,
-        price: targetPrice,
-      },
-      'Save Spiral Config'
-    );
+    const singleModeProductChanged =
+      isSingleMode &&
+      targetSpringNumber === 1 &&
+      (targetProductId ?? null) !== (spring.product_id ?? null);
 
-    // 2. Persist changes only after ACK confirmed
-    const updated = await prisma.machineSpring.update({
-      where: { id: springId },
-      data: {
-        spring_number: targetSpringNumber,
-        is_enabled: targetEnabled,
-        capacity: targetCapacity,
-        current_stock: targetStock,
-        low_stock: targetLowStock,
-        item_number: targetItemNumber,
-        price: targetPrice,
-        product_id: targetProductId,
-        status: params.status || (!targetEnabled ? 'DISABLED' : targetStock > 0 ? 'READY' : 'EMPTY'),
-      },
-      include: { product: true },
-    });
+    let updated;
+    if (singleModeProductChanged) {
+      // Single Product mode: Spiral #1 product add/change/clear propagates across all spirals
+      this.assertMachineOnline(spring.machine);
+
+      const allSprings = await prisma.machineSpring.findMany({
+        where: { machine_id: spring.machine_id, spring_number: { gte: 1 } },
+        orderBy: { spring_number: 'asc' },
+      });
+
+      const syncedUpdates = allSprings.map((s) => {
+        if (s.id === springId) {
+          return {
+            id: s.id,
+            spring_number: targetSpringNumber,
+            is_enabled: targetEnabled,
+            capacity: targetCapacity,
+            current_stock: targetStock,
+            low_stock: targetLowStock,
+            item_number: targetItemNumber,
+            price: targetPrice,
+            product_id: targetProductId,
+            status: params.status || (!targetEnabled ? 'DISABLED' : targetStock > 0 ? 'READY' : 'EMPTY'),
+          };
+        }
+
+        const nextEnabled = !targetProductId
+          ? false
+          : !spring.product_id
+            ? true
+            : s.is_enabled;
+        const nextItemNumber = targetProductId ? targetItemNumber : s.spring_number;
+        const nextPrice = targetProductId ? targetPrice : 0;
+        const nextStatus = !nextEnabled ? 'DISABLED' : s.current_stock > 0 ? 'READY' : 'EMPTY';
+
+        return {
+          id: s.id,
+          spring_number: s.spring_number,
+          is_enabled: nextEnabled,
+          capacity: s.capacity,
+          current_stock: s.current_stock,
+          low_stock: s.low_stock,
+          item_number: nextItemNumber,
+          price: nextPrice,
+          product_id: targetProductId ?? null,
+          status: nextStatus,
+        };
+      });
+
+      const ackPromise = waitForMachineAck(spring.machine.machine_id, 'CONFIG_ACK', 12000);
+      await publishConfigModel4_Springs(
+        spring.machine.id,
+        spring.machine.machine_id,
+        spring.machine.vendor_id,
+        syncedUpdates.map((u) => ({
+          spring_number: u.spring_number,
+          is_enabled: u.is_enabled,
+          capacity: u.capacity,
+          low_stock: u.low_stock,
+          item_number: u.item_number,
+          price: u.price,
+        }))
+      );
+      const ack = await ackPromise;
+      if (!ack.ok) {
+        throw new Error(
+          `Board ACK not received for Single Product sync on spiral #1 (${ack.status || 'NO_ACK'}). Changes were not saved.`
+        );
+      }
+
+      const persisted = await prisma.$transaction(
+        syncedUpdates.map((u) =>
+          prisma.machineSpring.update({
+            where: { id: u.id },
+            data: {
+              is_enabled: u.is_enabled,
+              capacity: u.capacity,
+              current_stock: u.current_stock,
+              low_stock: u.low_stock,
+              item_number: u.item_number,
+              price: u.price,
+              product_id: u.product_id,
+              status: u.status,
+            },
+            include: { product: true },
+          })
+        )
+      );
+
+      updated = persisted.find((p) => p.id === springId) ?? persisted[0];
+    } else {
+      // 1. Send ONLY this single updated spiral JSON and verify board ACK BEFORE saving DB changes
+      await this.sendSingleSpringAndAwaitAck(
+        spring.machine,
+        {
+          spring_number: targetSpringNumber,
+          is_enabled: targetEnabled,
+          capacity: targetCapacity,
+          low_stock: targetLowStock,
+          item_number: targetItemNumber,
+          price: targetPrice,
+        },
+        'Save Spiral Config'
+      );
+
+      // 2. Persist changes only after ACK confirmed
+      updated = await prisma.machineSpring.update({
+        where: { id: springId },
+        data: {
+          spring_number: targetSpringNumber,
+          is_enabled: targetEnabled,
+          capacity: targetCapacity,
+          current_stock: targetStock,
+          low_stock: targetLowStock,
+          item_number: targetItemNumber,
+          price: targetPrice,
+          product_id: targetProductId,
+          status: params.status || (!targetEnabled ? 'DISABLED' : targetStock > 0 ? 'READY' : 'EMPTY'),
+        },
+        include: { product: true },
+      });
+    }
 
     eventPublisher.publish({
       event: REALTIME_EVENTS.INVENTORY_UPDATED,

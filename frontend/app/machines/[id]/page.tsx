@@ -602,14 +602,32 @@ function MachineDetailsContent() {
   const openCreateSpringModal = () => {
     const validSprings = (machine?.springs || []).filter((s) => s.spring_number >= 1);
     const nextNum = Math.max(0, ...validSprings.map((s) => s.spring_number)) + 1;
+    const isSingleMode = (machine?.config?.product_mode || cfgProductMode) === 'SINGLE';
+    const masterSpring = validSprings.find((s) => s.spring_number === 1);
+
     setNewSpringNumber(nextNum);
-    setNewSpringProductId('');
     setNewSpringCapacity(10);
     setNewSpringStock(10);
     setNewSpringLowStock(2);
-    setNewSpringPrice(0);
-    setNewSpringItemNumber(nextNum);
-    setNewSpringIsEnabled(false);
+
+    if (isSingleMode && masterSpring?.product_id) {
+      const catalogProd = productsData?.items?.find((p) => p.id === masterSpring.product_id);
+      const rawPrice = catalogProd?.price ?? masterSpring.product?.price ?? masterSpring.price ?? 0;
+      const prodCode = catalogProd?.product_code ?? masterSpring.product?.product_code;
+      setNewSpringProductId(masterSpring.product_id);
+      setNewSpringPrice(isNaN(Number(rawPrice)) ? 0 : Number(rawPrice));
+      setNewSpringItemNumber(
+        catalogProd?.item_number ??
+          masterSpring.product?.item_number ??
+          (prodCode ? extractItemNumberFromProduct(prodCode, nextNum) : masterSpring.item_number || nextNum)
+      );
+      setNewSpringIsEnabled(true);
+    } else {
+      setNewSpringProductId('');
+      setNewSpringPrice(0);
+      setNewSpringItemNumber(nextNum);
+      setNewSpringIsEnabled(false);
+    }
     setCreateSpringModalOpen(true);
   };
 
@@ -1895,16 +1913,31 @@ function MachineDetailsContent() {
           )}
 
           {/* TAB 3: PRODUCT AND SPIRAL */}
-          {activeTab === 'springs' && (
+          {activeTab === 'springs' && (() => {
+            const isSingleMode = (machine.config?.product_mode || cfgProductMode) === 'SINGLE';
+            const validSpringsList = (machine.springs || []).filter((s) => s.spring_number >= 1);
+            const masterSpiral = validSpringsList.find((s) => s.spring_number === 1);
+            const singleModeHasProduct = Boolean(masterSpiral?.product_id || masterSpiral?.product);
+
+            return (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                     <SpiralIcon className="h-4 w-4 text-teal-500" />
-                    Product and Spiral
+                    <span>Product and Spiral</span>
+                    {isSingleMode && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                        Single Product Mode
+                      </span>
+                    )}
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Product to spiral mapping, Enable and Disable the spiral based necessity, Stock update and Refilling at single and Set low-stock warnings.
+                    {isSingleMode
+                      ? singleModeHasProduct
+                        ? 'Product synced across all spirals from Spiral #1. Only Spiral #1 can change the product.'
+                        : 'Configure the product on Spiral #1 first; once selected it will automatically apply to all spirals.'
+                      : 'Product to spiral mapping, Enable and Disable the spiral based necessity, Stock update and Refilling at single and Set low-stock warnings.'}
                   </p>
                 </div>
 
@@ -1971,13 +2004,18 @@ function MachineDetailsContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(machine.springs?.filter((s) => s.spring_number >= 1) || []).map((spring) => {
+                    {validSpringsList.map((spring) => {
                       const pct = spring.capacity > 0 ? Math.min(100, Math.round((spring.current_stock / spring.capacity) * 100)) : 0;
                       const lowThreshold = spring.low_stock ?? 2;
                       const isLowStock = spring.current_stock <= lowThreshold;
                       const isConfiguredEnabled = Boolean(
                         spring.is_enabled && (spring.product_id || spring.product)
                       );
+                      const canShowConfigureForSpiral =
+                        canManageInventory &&
+                        (!isSingleMode || spring.spring_number === 1 || singleModeHasProduct);
+                      const canDeleteSpiral =
+                        canManageInventory && (!isSingleMode || spring.spring_number > 1);
 
                       return (
                         <tr key={spring.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
@@ -2073,7 +2111,7 @@ function MachineDetailsContent() {
                           {isOnline && (canManageInventory || canRefillInventory) && (
                             <td className="py-3 px-3 text-center">
                               <div className="inline-flex items-center justify-center gap-1.5">
-                                {canManageInventory && (
+                                {canShowConfigureForSpiral && (
                                   <button
                                     type="button"
                                     onClick={() => openSpringEditModal(spring)}
@@ -2092,7 +2130,7 @@ function MachineDetailsContent() {
                                     Refill
                                   </button>
                                 )}
-                                {canManageInventory && (
+                                {canDeleteSpiral && (
                                   <button
                                     type="button"
                                     onClick={() => setDeleteSpringTarget(spring)}
@@ -2113,7 +2151,8 @@ function MachineDetailsContent() {
                 </table>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* TAB 4: MACHINE ALARMS AND WARNINGS */}
           {activeTab === 'alarms' && (
@@ -2166,7 +2205,10 @@ function MachineDetailsContent() {
       </div>
 
       {/* Modal: Edit Spiral Product & Stock Slot */}
-      {editingSpring && (
+      {editingSpring && (() => {
+        const isSingleMode = (machine.config?.product_mode || cfgProductMode) === 'SINGLE';
+        const isProductReadOnlyInSingleMode = isSingleMode && editingSpring.spring_number > 1;
+        return (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl p-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
@@ -2187,11 +2229,13 @@ function MachineDetailsContent() {
             <form onSubmit={handleSpringSave} className="mt-4 space-y-4 text-xs">
               <div>
                 <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5">
-                  Assigned Product
+                  Assigned Product {isProductReadOnlyInSingleMode ? '(Synced from Spiral #1)' : isSingleMode ? '(Applies to all spirals)' : ''}
                 </label>
                 <select
                   value={springProductId}
+                  disabled={isProductReadOnlyInSingleMode}
                   onChange={(e) => {
+                    if (isProductReadOnlyInSingleMode) return;
                     const val = e.target.value ? Number(e.target.value) : '';
                     setSpringProductId(val);
                     if (val) {
@@ -2214,7 +2258,11 @@ function MachineDetailsContent() {
                       setSpringItemNumber(editingSpring.spring_number);
                     }
                   }}
-                  className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                  className={`w-full h-10 px-3 border border-slate-200 dark:border-slate-700 rounded-xl ${
+                    isProductReadOnlyInSingleMode
+                      ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold cursor-not-allowed'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-teal-500'
+                  }`}
                 >
                   <option value="">-- No Product Assigned --</option>
                   {productsData?.items?.map((p) => (
@@ -2223,6 +2271,11 @@ function MachineDetailsContent() {
                     </option>
                   ))}
                 </select>
+                {isProductReadOnlyInSingleMode && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Single Product Mode: Product can only be added or changed on Spiral #1.
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4 items-end">
@@ -2320,10 +2373,13 @@ function MachineDetailsContent() {
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal: Create New Spiral (Starts >= 1, ACK-gated single JSON) */}
-      {createSpringModalOpen && (
+      {createSpringModalOpen && (() => {
+        const isSingleMode = (machine.config?.product_mode || cfgProductMode) === 'SINGLE';
+        return (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl p-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
@@ -2358,11 +2414,13 @@ function MachineDetailsContent() {
                 </div>
                 <div>
                   <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1.5 whitespace-nowrap">
-                    Assigned Product
+                    Assigned Product {isSingleMode ? '(From Spiral #1)' : ''}
                   </label>
                   <select
                     value={newSpringProductId}
+                    disabled={isSingleMode}
                     onChange={(e) => {
+                      if (isSingleMode) return;
                       const val = e.target.value ? Number(e.target.value) : '';
                       setNewSpringProductId(val);
                       if (val) {
@@ -2385,9 +2443,15 @@ function MachineDetailsContent() {
                         setNewSpringItemNumber(newSpringNumber);
                       }
                     }}
-                    className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    className={`w-full h-10 px-3 border border-slate-200 dark:border-slate-700 rounded-xl ${
+                      isSingleMode
+                        ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold cursor-not-allowed'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-teal-500'
+                    }`}
                   >
-                    <option value="">-- No Product Assigned --</option>
+                    <option value="">
+                      {isSingleMode ? '-- Configure Product on Spiral #1 First --' : '-- No Product Assigned --'}
+                    </option>
                     {productsData?.items?.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.product_code}) - ₹{Number(p.price).toFixed(2)}
@@ -2518,7 +2582,8 @@ function MachineDetailsContent() {
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal: Quick Assign Machine to User/Manager */}
       {assignModalOpen && (

@@ -213,6 +213,11 @@ export default function InventoryPage() {
   };
 
   const currentMachine = machinesData?.items.find((m) => m.id === selectedMachineId);
+  const isSingleMode = (inventoryData?.machine?.product_mode || currentMachine?.config?.product_mode) === 'SINGLE';
+  const validSprings = (inventoryData?.springs || []).filter((s) => s.spring_number >= 1);
+  const masterSpiral = validSprings.find((s) => s.spring_number === 1);
+  const singleModeHasProduct = Boolean(masterSpiral?.product_id || masterSpiral?.product);
+
   const isSelectedMachineOnline = Boolean(
     currentMachine &&
       isMachineHeartbeatLive(
@@ -247,16 +252,25 @@ export default function InventoryPage() {
               <>
                 <button
                   onClick={() => {
-                    const validSprings = (inventoryData?.springs || []).filter((s) => s.spring_number >= 1);
                     const nextNo = Math.max(0, ...validSprings.map((s) => s.spring_number)) + 1;
                     setNewSpringNumber(nextNo);
-                    setNewProductId('');
                     setNewCapacity(10);
                     setNewCurrentStock(10);
                     setNewLowStock(2);
-                    setNewItemNumber(nextNo);
-                    setNewPrice(5);
-                    setNewIsEnabled(true);
+                    if (isSingleMode && masterSpiral?.product_id) {
+                      setNewProductId(masterSpiral.product_id);
+                      setNewPrice(Number(masterSpiral.product?.price ?? masterSpiral.price ?? 0));
+                      setNewItemNumber(
+                        masterSpiral.product?.item_number ??
+                          extractItemNumberFromCode(masterSpiral.product?.product_code, nextNo)
+                      );
+                      setNewIsEnabled(true);
+                    } else {
+                      setNewProductId('');
+                      setNewItemNumber(nextNo);
+                      setNewPrice(0);
+                      setNewIsEnabled(false);
+                    }
                     setEditError('');
                     setCreateSpringModalOpen(true);
                   }}
@@ -558,22 +572,26 @@ export default function InventoryPage() {
                                 <PlusCircle className="h-3 w-3" />
                                 <span>Refill</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEdit(spring)}
-                                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                                title="Configure Slot"
-                              >
-                                <Edit className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteSpringTarget(spring)}
-                                className="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
-                                title="Delete Spiral"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              {(!isSingleMode || spring.spring_number === 1 || singleModeHasProduct) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEdit(spring)}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                                  title="Configure Slot"
+                                >
+                                  <Edit className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {(!isSingleMode || spring.spring_number > 1) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteSpringTarget(spring)}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
+                                  title="Delete Spiral"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         )}
@@ -674,11 +692,13 @@ export default function InventoryPage() {
               <form onSubmit={handleEditSubmit} className="mt-4 space-y-4 text-xs">
                 <div>
                   <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                    Assigned Catalog Merchandise
+                    Assigned Catalog Merchandise {isSingleMode && editingSpring.spring_number > 1 ? '(Synced from Spiral #1)' : ''}
                   </label>
                   <select
                     value={editProductId}
+                    disabled={isSingleMode && editingSpring.spring_number > 1}
                     onChange={(e) => {
+                      if (isSingleMode && editingSpring.spring_number > 1) return;
                       const val = e.target.value;
                       setEditProductId(val === '' ? '' : Number(val));
                       if (val) {
@@ -691,7 +711,11 @@ export default function InventoryPage() {
                         }
                       }
                     }}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                    className={`w-full h-10 px-3 border border-slate-200 dark:border-slate-700 rounded-xl ${
+                      isSingleMode && editingSpring.spring_number > 1
+                        ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold cursor-not-allowed'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-teal-500'
+                    }`}
                   >
                     <option value="">-- No Product Assigned --</option>
                     {productsData?.items.map((p) => (
@@ -856,10 +880,14 @@ export default function InventoryPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">Assigned Product</label>
+                    <label className="block text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                      Assigned Product {isSingleMode ? '(From Spiral #1)' : ''}
+                    </label>
                     <select
                       value={newProductId}
+                      disabled={isSingleMode}
                       onChange={(e) => {
+                        if (isSingleMode) return;
                         const val = e.target.value;
                         setNewProductId(val === '' ? '' : Number(val));
                         if (val) {
@@ -870,9 +898,15 @@ export default function InventoryPage() {
                           }
                         }
                       }}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+                      className={`w-full h-10 px-3 border border-slate-200 dark:border-slate-700 rounded-xl ${
+                        isSingleMode
+                          ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold cursor-not-allowed'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-teal-500'
+                      }`}
                     >
-                      <option value="">-- No Product --</option>
+                      <option value="">
+                        {isSingleMode ? '-- Configure Product on Spiral #1 First --' : '-- No Product --'}
+                      </option>
                       {productsData?.items.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name} ({p.product_code}) - ₹{Number(p.price).toFixed(2)}

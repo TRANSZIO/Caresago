@@ -602,55 +602,59 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
   };
 }
 
-const QR_LCD_ACTIVE_SIZE = 50;
-const QR_LCD_ROWS = 50;
-const QR_LCD_BYTES_PER_ROW = 7; // 56 bits wide -> cols 0-49 active, cols 50-55 padded with 0s (7 * 50 = 350 bytes)
+const QR_LCD_ACTIVE_SIZE = 57;
+const QR_LCD_ROWS = 57;
+const QR_LCD_BYTES_PER_ROW = 8; // 64 bits wide -> cols 0-56 active, cols 57-63 padded with 0s (8 * 57 = 456 bytes)
+
+interface QrRendererUtils {
+  getOptions(options: { errorCorrectionLevel: string; margin: number; width: number }): unknown;
+  getImageWidth(qrSize: number, opts: unknown): number;
+  qrToImageData(imgData: Uint8ClampedArray, qr: unknown, opts: unknown): void;
+}
+
+// Uses node-qrcode's exact canvas RGBA pixel renderer so output matches vendsago_lite's
+// QRCode.toCanvas(..., { errorCorrectionLevel: 'L', margin: 8, width: 57 }) -> 456-byte bitmap.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const qrRendererUtils = require('qrcode/lib/renderer/utils') as QrRendererUtils;
 
 /**
- * Encodes a QR link/string into a 56 x 50 1-bit monochrome LCD bitmap array (350 integers).
- * Follows the vendsago_lite module-to-byte packing format:
- * - ERROR_CORRECT_L, border = 0 (raw QR modules)
- * - 50 x 50 active QR area inside 56 x 50 bitmap (columns 50-55 padded with 0s)
- * - MSB-first, 1 = black, 0 = white, 7 bytes/row x 50 rows = 350 bytes.
+ * Encodes a QR link/string into a 64 x 57 (57 x 57 active) 1-bit monochrome LCD bitmap array (456 integers)
+ * matching the exact vendsago_lite view_machine.php canvas pipeline:
+ * 1. Render QR string to a 57x57 RGBA image buffer (`errorCorrectionLevel: 'L'`, `margin: 8`, `width: 57`).
+ * 2. Convert RGBA pixels via ITU-R BT.601 luminance (`alpha > 128 && 0.299*R + 0.587*G + 0.114*B < 128`).
+ * 3. Pack MSB-first (`1 = black`, `0 = white`) into `8 bytes/row x 57 rows = 456 bytes` with cols 57-63 padded with 0s.
  */
-export function encodeQrToLcdBitmap56x50(qrText: string): number[] {
+export function encodeQrToLcdBitmap(qrText: string): number[] {
   const qr = QRCode.create(qrText, { errorCorrectionLevel: 'L' });
-  const size = qr.modules.size;
-  const data = qr.modules.data;
-
-  const grid: number[][] = Array.from({ length: QR_LCD_ROWS }, () =>
-    new Array<number>(QR_LCD_ACTIVE_SIZE).fill(0)
-  );
-
-  if (size <= QR_LCD_ACTIVE_SIZE) {
-    const offset = Math.floor((QR_LCD_ACTIVE_SIZE - size) / 2);
-    for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) {
-        if (data[r * size + c]) {
-          grid[offset + r][offset + c] = 1;
-        }
-      }
-    }
-  } else {
-    for (let y = 0; y < QR_LCD_ROWS; y++) {
-      const srcR = Math.floor((y * size) / QR_LCD_ACTIVE_SIZE);
-      for (let x = 0; x < QR_LCD_ACTIVE_SIZE; x++) {
-        const srcC = Math.floor((x * size) / QR_LCD_ACTIVE_SIZE);
-        if (data[srcR * size + srcC]) {
-          grid[y][x] = 1;
-        }
-      }
-    }
-  }
+  const renderOpts = qrRendererUtils.getOptions({
+    errorCorrectionLevel: 'L',
+    margin: 8,
+    width: QR_LCD_ACTIVE_SIZE,
+  });
+  const imageWidth = qrRendererUtils.getImageWidth(qr.modules.size, renderOpts);
+  const pixels = new Uint8ClampedArray(imageWidth * imageWidth * 4);
+  qrRendererUtils.qrToImageData(pixels, qr, renderOpts);
 
   const bytes: number[] = [];
   for (let y = 0; y < QR_LCD_ROWS; y++) {
+    const srcY = imageWidth === QR_LCD_ACTIVE_SIZE ? y : Math.floor((y * imageWidth) / QR_LCD_ACTIVE_SIZE);
     for (let b = 0; b < QR_LCD_BYTES_PER_ROW; b++) {
       let val = 0;
       for (let bit = 0; bit < 8; bit++) {
         const x = b * 8 + bit;
-        const p = x < QR_LCD_ACTIVE_SIZE ? grid[y][x] : 0;
-        val = (val << 1) | p;
+        let isBlack = 0;
+        if (x < QR_LCD_ACTIVE_SIZE) {
+          const srcX = imageWidth === QR_LCD_ACTIVE_SIZE ? x : Math.floor((x * imageWidth) / QR_LCD_ACTIVE_SIZE);
+          const idx = (srcY * imageWidth + srcX) * 4;
+          const r = pixels[idx];
+          const g = pixels[idx + 1];
+          const bVal = pixels[idx + 2];
+          const alpha = pixels[idx + 3];
+          if (alpha > 128 && r * 0.299 + g * 0.587 + bVal * 0.114 < 128) {
+            isBlack = 1;
+          }
+        }
+        val = (val << 1) | isBlack;
       }
       bytes.push(val);
     }
@@ -662,7 +666,7 @@ export function encodeQrToLcdBitmap56x50(qrText: string): number[] {
 /**
  * Formats 1056 QR payload by protocol mode:
  * - 157 (Dynamic M2 String/Color) & 158 (Static Color): sends UPI string (no pixels)
- * - 155 (Static Mono) & 156 (Dynamic M1 Hex/Mono): sends 56x50 1-bit monochrome bitmap (350-byte array)
+ * - 155 (Static Mono) & 156 (Dynamic M1 Hex/Mono): sends 57x57 (456-byte) vendsago_lite monochrome bitmap array
  */
 function buildQr1056Payload(upiUrl: string, upiCode: number): {
   isStringType: boolean;
@@ -671,15 +675,15 @@ function buildQr1056Payload(upiUrl: string, upiCode: number): {
   const isStringType = upiCode === 157 || upiCode === 158;
   return {
     isStringType,
-    qrDataPayload: isStringType ? upiUrl : encodeQrToLcdBitmap56x50(upiUrl),
+    qrDataPayload: isStringType ? upiUrl : encodeQrToLcdBitmap(upiUrl),
   };
 }
 
 /**
  * Handles Dynamic QR Request (1510: MCN_CONFIG):
  * Modes:
- * - 155: Static Mono (56x50 monochrome bitmap, 350-byte array)
- * - 156: Dynamic M1 Hex/Mono (56x50 monochrome bitmap, 350-byte array)
+ * - 155: Static Mono (57x57 monochrome bitmap, 456-byte array)
+ * - 156: Dynamic M1 Hex/Mono (57x57 monochrome bitmap, 456-byte array)
  * - 157: Dynamic M2 String/Color (UPI string, no pixels)
  * - 158: Static Color (UPI string, no pixels)
  *
@@ -690,7 +694,7 @@ function buildQr1056Payload(upiUrl: string, upiCode: number): {
  *   "1004": "VNDUPI",
  *   "1003": "1510",
  *   "1017": 5,
- *   "1056": [0, ...] (350 bytes) or "upi://pay?..."
+ *   "1056": [0, ...] (456 bytes) or "upi://pay?..."
  * }
  */
 async function handleDynamicQrRequest(
@@ -723,7 +727,7 @@ async function handleDynamicQrRequest(
   )}&am=${price.toFixed(2)}&cu=INR&tr=${txnId}`;
 
   // 157 (Dynamic M2 String/Color) & 158 (Static Color) send UPI string;
-  // 155 (Static Mono) & 156 (Dynamic M1 Mono) send 56x50 350-byte monochrome bitmap array
+  // 155 (Static Mono) & 156 (Dynamic M1 Mono) send 57x57 (456-byte) monochrome bitmap array
   const { isStringType, qrDataPayload } = buildQr1056Payload(upiUrl, upiCode);
 
   const paymentPayload = {
@@ -764,7 +768,7 @@ export async function publishStaticQrToMachine(
     upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(merchantName)}&cu=INR`;
   }
 
-  // 157 / 158 send UPI string (no pixels); 155 / 156 send 56x50 350-byte monochrome bitmap array
+  // 157 / 158 send UPI string (no pixels); 155 / 156 send 57x57 (456-byte) monochrome bitmap array
   const { isStringType, qrDataPayload } = buildQr1056Payload(upiUrl, upiCode);
 
   const paymentPayload = {

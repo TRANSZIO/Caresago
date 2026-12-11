@@ -181,6 +181,7 @@ export const vendingService = {
 
   // Inventory
   async getMachineInventory(machineId: number): Promise<{
+    machine?: { id: number; machine_id: string; product_mode: 'SINGLE' | 'MULTI' };
     springs: MachineSpringItem[];
     summary: { springCount: number; totalCapacity: number; totalCurrentStock: number; stockPercentage: number };
   }> {

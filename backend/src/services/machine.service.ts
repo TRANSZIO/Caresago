@@ -729,6 +729,43 @@ export class MachineService {
       }
     }
 
+    // In SINGLE product mode, sync all spirals from Spiral #1 whenever mode switches to SINGLE or new slots are added
+    let singleModeSyncedSprings = false;
+    if (updatedConfig.product_mode === 'SINGLE') {
+      const firstSpring = await prisma.machineSpring.findFirst({
+        where: { machine_id: id, spring_number: 1 },
+      });
+      if (firstSpring) {
+        const otherSprings = await prisma.machineSpring.findMany({
+          where: { machine_id: id, spring_number: { gt: 1 } },
+        });
+        const updatesToSync = otherSprings.filter(
+          (s) =>
+            (s.product_id ?? null) !== (firstSpring.product_id ?? null) ||
+            (firstSpring.product_id && (s.item_number !== firstSpring.item_number || Number(s.price) !== Number(firstSpring.price)))
+        );
+        if (updatesToSync.length > 0) {
+          await prisma.$transaction(
+            updatesToSync.map((s) => {
+              const nextEnabled = firstSpring.product_id ? (s.product_id ? s.is_enabled : true) : false;
+              const nextStatus = !nextEnabled ? 'DISABLED' : s.current_stock > 0 ? 'READY' : 'EMPTY';
+              return prisma.machineSpring.update({
+                where: { id: s.id },
+                data: {
+                  product_id: firstSpring.product_id ?? null,
+                  item_number: firstSpring.product_id ? firstSpring.item_number : s.spring_number,
+                  price: firstSpring.product_id ? firstSpring.price : 0,
+                  is_enabled: nextEnabled,
+                  status: nextStatus,
+                },
+              });
+            })
+          );
+          singleModeSyncedSprings = true;
+        }
+      }
+    }
+
     // Sync to hardware over MQTT based on individual changes:
     const hasFlagsChanges = Boolean(params.admin_flag !== undefined || params.user_flag !== undefined);
     const hasPaymentChanges = Boolean(params.payment_options !== undefined);
@@ -788,6 +825,9 @@ export class MachineService {
         heartbeat_time: updatedConfig.heartbeat_time,
       };
       await publishConfigModel2_General(machine.id, machine.machine_id, machine.vendor_id);
+      if (singleModeSyncedSprings) {
+        await publishConfigModel4_Springs(machine.id, machine.machine_id, machine.vendor_id);
+      }
     } else {
       // Full Configuration
       updatedModelName = 'FULL';
