@@ -37,7 +37,6 @@ import {
   Radio,
   Check,
   Info,
-  Sparkles,
   Building2,
   Layers,
   Plus,
@@ -287,7 +286,7 @@ function MachineDetailsContent() {
       setCfgUpiCategory(upiCat);
       setCfgQrFormat(upiCat === 157 || upiCat === 158 ? 'STRING' : 'ARRAY');
       setSelectedPaymentDetailId(payOpts.payment_detail_id ? Number(payOpts.payment_detail_id) : '');
-      setCfgStaticQrUrl(payOpts.static_qr_url || machine.qr_data || '');
+      setCfgStaticQrUrl(payOpts.static_qr_url || '');
       setCfgQrCodeId(payOpts.qr_code_id || '');
       setCfgStoreId(payOpts.store_id || '');
     }
@@ -403,9 +402,12 @@ function MachineDetailsContent() {
   });
 
   const updateStaticQrMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (staticQrOverride?: string) =>
       vendingService.updateStaticQr(id, {
-        static_qr_url: cfgStaticQrUrl?.trim() || undefined,
+        static_qr_url:
+          (staticQrOverride ?? cfgStaticQrUrl)?.trim() ||
+          String((machine?.config?.payment_options as any)?.static_qr_url || '').trim() ||
+          undefined,
         qr_code_id: cfgQrCodeId?.trim() || undefined,
         store_id: cfgStoreId?.trim() || undefined,
         upi_category: Number(cfgUpiCategory),
@@ -415,17 +417,20 @@ function MachineDetailsContent() {
       queryClient.invalidateQueries({ queryKey: ['machine', id] });
       showNotice(res?.message || 'Static QR pushed to board (1510) and verified.');
     },
-    onError: () => {
-      showNotice('Not reached machine.');
+    onError: (err: any) => {
+      showNotice(err?.response?.data?.message || 'Not reached machine.');
     },
   });
 
   const handlePushQrToMachine = () => {
-    if (!cfgStaticQrUrl?.trim()) {
-      showNotice('Please enter Static QR String URL before pushing QR to machine.');
+    const targetUrl =
+      cfgStaticQrUrl?.trim() ||
+      String((machine?.config?.payment_options as any)?.static_qr_url || '').trim();
+    if (!targetUrl) {
+      showNotice('Please enter Static QR String URL inside Payment Options before generating/pushing QR.');
       return;
     }
-    updateStaticQrMutation.mutate();
+    updateStaticQrMutation.mutate(targetUrl);
   };
 
   const deleteMutation = useMutation({
@@ -493,22 +498,6 @@ function MachineDetailsContent() {
     setCfgQrFormat(category === 157 || category === 158 ? 'STRING' : 'ARRAY');
   };
 
-  const handleAutoFillStaticQr = () => {
-    if (!selectedPaymentDetailId) {
-      showNotice('Please select a Merchant Payment Account first.');
-      return;
-    }
-    const selectedDetail = paymentConfigs?.find((p) => p.id === Number(selectedPaymentDetailId));
-    if (selectedDetail) {
-      let vpa = selectedDetail.merchant_id;
-      if (!vpa.includes('@')) vpa = `${vpa}@okaxis`;
-      const name = selectedDetail.user?.full_name || selectedDetail.user?.username || 'CareSago Vending';
-      const url = `upi://pay?pa=${vpa}&pn=${encodeURIComponent(name)}&cu=INR`;
-      setCfgStaticQrUrl(url);
-      showNotice('Static UPI deep-link URL generated from merchant account.');
-    }
-  };
-
   const togglePaidChannel = (channel: 'UPI' | 'COIN' | 'CASH' | 'RFID') => {
     setCfgPayFreeVend(false);
     if (channel === 'UPI') setCfgPayUpi((v) => !v);
@@ -565,6 +554,9 @@ function MachineDetailsContent() {
         cash: !cfgPayFreeVend && cfgPayCash,
         rfid: !cfgPayFreeVend && cfgPayRfid,
         payment_detail_id: !cfgPayFreeVend && cfgPayUpi && selectedPaymentDetailId ? Number(selectedPaymentDetailId) : null,
+        static_qr_url: !cfgPayFreeVend && cfgPayUpi ? (cfgStaticQrUrl.trim() || null) : null,
+        qr_code_id: !cfgPayFreeVend && cfgPayUpi ? (cfgQrCodeId.trim() || null) : null,
+        store_id: !cfgPayFreeVend && cfgPayUpi ? (cfgStoreId.trim() || null) : null,
       },
     });
   };
@@ -1901,9 +1893,9 @@ function MachineDetailsContent() {
                     </div>
 
                     <div className="text-xs space-y-1">
-                      <span className="text-slate-400 block text-[10px]">Active Board QR Payload:</span>
+                      <span className="text-slate-400 block text-[10px]">Active Board QR Payload (payment_options.static_qr_url):</span>
                       <code className="font-mono text-[10px] text-slate-700 dark:text-slate-300 break-all bg-slate-50 dark:bg-slate-800 p-2 rounded-lg block">
-                        {machine.qr_data || cfgStaticQrUrl || 'No QR configured'}
+                        {String((machine.config?.payment_options as any)?.static_qr_url || cfgStaticQrUrl || 'No QR configured')}
                       </code>
                     </div>
                   </div>

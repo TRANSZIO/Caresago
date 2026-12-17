@@ -428,6 +428,7 @@ export class MachineService {
         image_url: params.image_url,
         assigned_user_id: resolvedAssignedUserId,
         created_by: creatorId,
+        qr_data: resolvedPaymentOptions.static_qr_url,
         status: 'OFFLINE',
         last_heartbeat: null,
       },
@@ -642,10 +643,31 @@ export class MachineService {
     }
 
     const existingConfig = machine.config;
-    const paymentOptionsMerged = {
+    const rawPayMerged = {
       ...(existingConfig?.payment_options as Record<string, unknown> || {}),
       ...(params.payment_options || {}),
+    } as Record<string, any>;
+    const normalizedStaticUrl =
+      rawPayMerged.upi && !rawPayMerged.free_vend && typeof rawPayMerged.static_qr_url === 'string'
+        ? rawPayMerged.static_qr_url.trim() || null
+        : rawPayMerged.upi && !rawPayMerged.free_vend
+          ? (rawPayMerged.static_qr_url ?? null)
+          : null;
+    const paymentOptionsMerged = {
+      ...rawPayMerged,
+      static_qr_url: normalizedStaticUrl,
     };
+
+    if (
+      params.payment_options?.static_qr_url !== undefined ||
+      params.payment_options?.free_vend === true ||
+      params.payment_options?.upi === false
+    ) {
+      await prisma.machine.update({
+        where: { id },
+        data: { qr_data: normalizedStaticUrl },
+      });
+    }
 
     let updatedConfig;
     if (existingConfig) {
@@ -923,14 +945,23 @@ export class MachineService {
       };
     }
 
+    const rawOverrideUrl =
+      overrides?.static_qr_url !== undefined
+        ? overrides.static_qr_url.trim()
+        : String(existingPayOpts.static_qr_url || '').trim();
+
+    if (!rawOverrideUrl) {
+      throw new Error('Static QR String URL is required inside payment_options.static_qr_url before pushing QR to the machine.');
+    }
+
     const mergedPayOpts = {
       ...existingPayOpts,
-      ...(overrides?.static_qr_url !== undefined ? { static_qr_url: overrides.static_qr_url } : {}),
-      ...(overrides?.qr_code_id !== undefined ? { qr_code_id: overrides.qr_code_id } : {}),
-      ...(overrides?.store_id !== undefined ? { store_id: overrides.store_id } : {}),
+      static_qr_url: rawOverrideUrl,
+      ...(overrides?.qr_code_id !== undefined ? { qr_code_id: overrides.qr_code_id.trim() || null } : {}),
+      ...(overrides?.store_id !== undefined ? { store_id: overrides.store_id.trim() || null } : {}),
     };
 
-    if (overrides && machine.config) {
+    if (machine.config) {
       await prisma.machineConfig.update({
         where: { machine_id: machineDbId },
         data: { payment_options: mergedPayOpts },

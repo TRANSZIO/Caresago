@@ -44,7 +44,6 @@ import {
   Building2,
   Info,
   Activity,
-  Sparkles,
   Plus,
   Edit,
   Lock,
@@ -200,7 +199,7 @@ export function MachineForm({ mode, initialMachine }: MachineFormProps) {
       setSelectedPaymentDetailId(
         payOpts.payment_detail_id ? Number(payOpts.payment_detail_id) : ''
       );
-      setStaticQrUrl(payOpts.static_qr_url || initialMachine.qr_data || '');
+      setStaticQrUrl(payOpts.static_qr_url || '');
       setQrCodeId(payOpts.qr_code_id || '');
       if (payOpts.store_id) {
         setStoreIdForStatic(payOpts.store_id);
@@ -303,21 +302,6 @@ export function MachineForm({ mode, initialMachine }: MachineFormProps) {
       }
       return next;
     });
-  };
-
-  const handleAutoFillStaticQr = () => {
-    if (!selectedPaymentDetailId) {
-      setFormError('Please select or add a Merchant Payment Account first to generate Static QR.');
-      return;
-    }
-    const selectedDetail = paymentConfigs.find((p) => p.id === Number(selectedPaymentDetailId));
-    if (selectedDetail) {
-      let vpa = selectedDetail.merchant_id;
-      if (!vpa.includes('@')) vpa = `${vpa}@okaxis`;
-      const name = selectedDetail.user?.full_name || selectedDetail.user?.username || 'CareSago Vending';
-      setStaticQrUrl(`upi://pay?pa=${vpa}&pn=${encodeURIComponent(name)}&cu=INR`);
-      setFormError('');
-    }
   };
 
   const createMutation = useMutation({
@@ -1612,19 +1596,9 @@ export function MachineForm({ mode, initialMachine }: MachineFormProps) {
                           Static UPI Verification Details (Required for Static Payment Check)
                         </h4>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                          QR String URL, QR Code ID, and Store ID are verified against incoming payment gateway callbacks before dispensing.
+                          Enter the customer QR String URL, QR Code ID, and Store ID verified against incoming payment gateway callbacks.
                         </p>
                       </div>
-                      {selectedPaymentDetailId && (
-                        <button
-                          type="button"
-                          onClick={handleAutoFillStaticQr}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border border-teal-500/20 rounded-lg text-[11px] font-bold hover:bg-teal-100 dark:hover:bg-teal-900/40 transition cursor-pointer"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>Generate URL from Merchant</span>
-                        </button>
-                      )}
                     </div>
 
                     <div className="space-y-1.5">

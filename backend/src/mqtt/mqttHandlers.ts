@@ -545,8 +545,9 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
     return {
       machine: null,
       paymentDetail: null,
-      merchantVpa: process.env.DEFAULT_MERCHANT_VPA || 'caresago@okaxis',
+      merchantVpa: '',
       merchantName: 'CareSago Vending',
+      staticQrUrl: '',
       provider: 'PHONEPE',
       upiCategory: 155,
       qrFormat: 'ARRAY' as const,
@@ -581,11 +582,9 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
     })) || undefined;
   }
 
-  let merchantVpa = paymentDetail?.merchant_id || process.env.DEFAULT_MERCHANT_VPA || 'caresago@okaxis';
-  if (!merchantVpa.includes('@')) {
-    merchantVpa = `${merchantVpa}@okaxis`;
-  }
-
+  // Never fabricate a fake @okaxis VPA when customer merchant_id is not a UPI handle
+  const merchantVpa = String(paymentDetail?.merchant_id || '').trim();
+  const staticQrUrl = String(payOpts.static_qr_url || '').trim();
   const merchantName = machine.assigned_user?.full_name || machine.machine_name || 'CareSago Vending';
 
   const upiCategory = payOpts.upi_category || 155;
@@ -596,6 +595,7 @@ export async function getPaymentCredentialsForMachine(machineDbId: number) {
     paymentDetail,
     merchantVpa,
     merchantName,
+    staticQrUrl,
     provider: paymentDetail?.provider || 'PHONEPE',
     upiCategory,
     qrFormat,
@@ -606,55 +606,51 @@ const QR_LCD_ACTIVE_SIZE = 57;
 const QR_LCD_ROWS = 57;
 const QR_LCD_BYTES_PER_ROW = 8; // 64 bits wide -> cols 0-56 active, cols 57-63 padded with 0s (8 * 57 = 456 bytes)
 
-interface QrRendererUtils {
-  getOptions(options: { errorCorrectionLevel: string; margin: number; width: number }): unknown;
-  getImageWidth(qrSize: number, opts: unknown): number;
-  qrToImageData(imgData: Uint8ClampedArray, qr: unknown, opts: unknown): void;
-}
-
-// Uses node-qrcode's exact canvas RGBA pixel renderer so output matches vendsago_lite's
-// QRCode.toCanvas(..., { errorCorrectionLevel: 'L', margin: 8, width: 57 }) -> 456-byte bitmap.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const qrRendererUtils = require('qrcode/lib/renderer/utils') as QrRendererUtils;
-
 /**
  * Encodes a QR link/string into a 64 x 57 (57 x 57 active) 1-bit monochrome LCD bitmap array (456 integers)
- * matching the exact vendsago_lite view_machine.php canvas pipeline:
- * 1. Render QR string to a 57x57 RGBA image buffer (`errorCorrectionLevel: 'L'`, `margin: 8`, `width: 57`).
- * 2. Convert RGBA pixels via ITU-R BT.601 luminance (`alpha > 128 && 0.299*R + 0.587*G + 0.114*B < 128`).
- * 3. Pack MSB-first (`1 = black`, `0 = white`) into `8 bytes/row x 57 rows = 456 bytes` with cols 57-63 padded with 0s.
+ * matching vendsago_lite's working 1:1 module placement (view_machine.php primary path):
+ * - ERROR_CORRECT_L, crisp 1:1 pixel per module centered via border = Math.floor((57 - size) / 2) for size <= 57
+ *   (falls back to nearest-neighbor scaling only when size > 57 so finder/separator patterns never warp).
+ * - Pack MSB-first (1 = black, 0 = white) into 8 bytes/row x 57 rows = 456 bytes with cols 57-63 padded with 0s.
  */
 export function encodeQrToLcdBitmap(qrText: string): number[] {
   const qr = QRCode.create(qrText, { errorCorrectionLevel: 'L' });
-  const renderOpts = qrRendererUtils.getOptions({
-    errorCorrectionLevel: 'L',
-    margin: 8,
-    width: QR_LCD_ACTIVE_SIZE,
-  });
-  const imageWidth = qrRendererUtils.getImageWidth(qr.modules.size, renderOpts);
-  const pixels = new Uint8ClampedArray(imageWidth * imageWidth * 4);
-  qrRendererUtils.qrToImageData(pixels, qr, renderOpts);
+  const size = qr.modules.size;
+  const data = qr.modules.data;
+
+  const grid: number[][] = Array.from({ length: QR_LCD_ROWS }, () =>
+    new Array<number>(QR_LCD_ACTIVE_SIZE).fill(0)
+  );
+
+  if (size <= QR_LCD_ACTIVE_SIZE) {
+    const border = Math.floor((QR_LCD_ACTIVE_SIZE - size) / 2);
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (data[r * size + c]) {
+          grid[border + r][border + c] = 1;
+        }
+      }
+    }
+  } else {
+    for (let y = 0; y < QR_LCD_ROWS; y++) {
+      const srcR = Math.floor((y * size) / QR_LCD_ACTIVE_SIZE);
+      for (let x = 0; x < QR_LCD_ACTIVE_SIZE; x++) {
+        const srcC = Math.floor((x * size) / QR_LCD_ACTIVE_SIZE);
+        if (data[srcR * size + srcC]) {
+          grid[y][x] = 1;
+        }
+      }
+    }
+  }
 
   const bytes: number[] = [];
   for (let y = 0; y < QR_LCD_ROWS; y++) {
-    const srcY = imageWidth === QR_LCD_ACTIVE_SIZE ? y : Math.floor((y * imageWidth) / QR_LCD_ACTIVE_SIZE);
     for (let b = 0; b < QR_LCD_BYTES_PER_ROW; b++) {
       let val = 0;
       for (let bit = 0; bit < 8; bit++) {
         const x = b * 8 + bit;
-        let isBlack = 0;
-        if (x < QR_LCD_ACTIVE_SIZE) {
-          const srcX = imageWidth === QR_LCD_ACTIVE_SIZE ? x : Math.floor((x * imageWidth) / QR_LCD_ACTIVE_SIZE);
-          const idx = (srcY * imageWidth + srcX) * 4;
-          const r = pixels[idx];
-          const g = pixels[idx + 1];
-          const bVal = pixels[idx + 2];
-          const alpha = pixels[idx + 3];
-          if (alpha > 128 && r * 0.299 + g * 0.587 + bVal * 0.114 < 128) {
-            isBlack = 1;
-          }
-        }
-        val = (val << 1) | isBlack;
+        const p = x < QR_LCD_ACTIVE_SIZE ? grid[y][x] : 0;
+        val = (val << 1) | p;
       }
       bytes.push(val);
     }
@@ -714,17 +710,33 @@ async function handleDynamicQrRequest(
   }
 
   const price = Number(packet.price || packet['1017'] || 5);
-  const { merchantVpa, merchantName, upiCategory } = await getPaymentCredentialsForMachine(machineDbId);
+  const { merchantVpa, merchantName, staticQrUrl, upiCategory } = await getPaymentCredentialsForMachine(machineDbId);
   const upiCode = Number(packet.UPI || packet['1056'] || packet['1005'] || upiCategory || 156);
 
   // Encode machineDbId in the UPI transaction reference so payment webhook can resolve it
   // without inserting an unpaid PENDING transaction into machine_transactions prematurely.
   const txnId = `CS_${machineDbId}_${Date.now()}`;
 
-  // Build UPI deep-link URL
-  const upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(
-    merchantName
-  )}&am=${price.toFixed(2)}&cu=INR&tr=${txnId}`;
+  // Build dynamic UPI deep-link URL using ONLY real customer VPA or customer Static QR URL (no fake @okaxis defaults)
+  let upiUrl = '';
+  if (merchantVpa.includes('@')) {
+    upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(
+      merchantName
+    )}&am=${price.toFixed(2)}&cu=INR&tr=${txnId}`;
+  } else if (staticQrUrl) {
+    try {
+      const parsed = new URL(staticQrUrl);
+      parsed.searchParams.set('am', price.toFixed(2));
+      parsed.searchParams.set('tr', txnId);
+      upiUrl = parsed.toString();
+    } catch {
+      const sep = staticQrUrl.includes('?') ? '&' : '?';
+      upiUrl = `${staticQrUrl}${sep}am=${price.toFixed(2)}&tr=${txnId}`;
+    }
+  } else {
+    console.error(`❌ [MQTT] Cannot build dynamic QR for ${machineId}: no valid UPI VPA (@handle) or customer Static QR URL configured.`);
+    return;
+  }
 
   // 157 (Dynamic M2 String/Color) & 158 (Static Color) send UPI string;
   // 155 (Static Mono) & 156 (Dynamic M1 Mono) send 57x57 (456-byte) monochrome bitmap array
@@ -756,16 +768,16 @@ export async function publishStaticQrToMachine(
   vendorId: string,
   forcedMode?: number
 ) {
-  const { machine, merchantVpa, merchantName, upiCategory } = await getPaymentCredentialsForMachine(machineDbId);
+  const { machine, upiCategory } = await getPaymentCredentialsForMachine(machineDbId);
   if (!machine) return;
 
   const payOpts = (machine.config?.payment_options as any) || {};
   const upiCode = forcedMode || payOpts.upi_category || upiCategory || 155; // 155 (Static Mono) or 158 (Static Color)
 
-  // Build Static UPI deep-link URL (use explicit static_qr_url if configured, else auto-build)
-  let upiUrl = payOpts.static_qr_url?.trim();
+  // Always use ONLY payment_options.static_qr_url (never fall back to default URL or stale qr_data)
+  const upiUrl = String(payOpts.static_qr_url || '').trim();
   if (!upiUrl) {
-    upiUrl = `upi://pay?pa=${merchantVpa}&pn=${encodeURIComponent(merchantName)}&cu=INR`;
+    throw new Error('Static QR String URL is required inside payment_options.static_qr_url before generating or pushing QR.');
   }
 
   // 157 / 158 send UPI string (no pixels); 155 / 156 send 57x57 (456-byte) monochrome bitmap array
