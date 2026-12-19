@@ -119,3 +119,20 @@ export function isMachineHeartbeatLive(
   if (!lastHeartbeat) return false;
   return nowMs - new Date(lastHeartbeat).getTime() < getHeartbeatTimeoutMs(heartbeatTimeSeconds);
 }
+
+const SPRING_ERROR_LABELS: Record<string, string> = {
+  MOTOR_ERROR: 'Motor Error',
+  MOTOR_DROP_SENSOR_ERROR: 'Motor & Sensor Error',
+  DROP_SENSOR_ERROR: 'Drop Sensor Error',
+  FAULT: 'Fault',
+};
+
+export function isSpringErrorStatus(status?: string | null): boolean {
+  if (!status) return false;
+  return Object.prototype.hasOwnProperty.call(SPRING_ERROR_LABELS, status.toUpperCase());
+}
+
+export function getSpringErrorLabel(status?: string | null): string {
+  if (!status) return 'Fault';
+  return SPRING_ERROR_LABELS[status.toUpperCase()] || 'Motor Error';
+}

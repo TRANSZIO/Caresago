@@ -110,7 +110,7 @@ export interface MachineSpringItem {
   price: string | number;
   product_id?: number | null;
   product?: ProductItem | null;
-  status: 'READY' | 'EMPTY' | 'MOTOR_ERROR' | 'DROP_SENSOR_ERROR';
+  status: 'READY' | 'EMPTY' | 'DISABLED' | 'MOTOR_ERROR' | 'MOTOR_DROP_SENSOR_ERROR' | 'DROP_SENSOR_ERROR' | 'FAULT';
 }
 
 export interface TransactionItem {

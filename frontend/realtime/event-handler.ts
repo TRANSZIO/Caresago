@@ -127,6 +127,7 @@ export function setupRealtimeEventHandler(queryClient: QueryClient) {
         queryClient.invalidateQueries({ queryKey: ['dashboard-errors'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] });
         queryClient.invalidateQueries({ queryKey: ['machine-details'] });
+        queryClient.invalidateQueries({ queryKey: ['machine-inventory'] });
         queryClient.invalidateQueries({ queryKey: ['machines'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard-machines'] });
         break;

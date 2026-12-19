@@ -379,6 +379,8 @@ export class TransactionService {
     transactionId: string;
     paymentGatewayRef?: string;
     utrNo?: string;
+    amount?: number;
+    boardTimestamp?: string;
   }) {
     const txn = await prisma.machineTransaction.findUnique({
       where: { transaction_id: params.transactionId },
@@ -387,23 +389,43 @@ export class TransactionService {
 
     if (!txn) throw new Error('Transaction not found');
 
+    const resolvedAmount =
+      params.amount !== undefined && !isNaN(Number(params.amount)) && Number(params.amount) > 0
+        ? Number(params.amount)
+        : Number(txn.amount);
+    const resolvedUtr = String(params.utrNo || txn.utr_no || params.paymentGatewayRef || '').trim() || undefined;
+
     const updated = await prisma.machineTransaction.update({
       where: { id: txn.id },
       data: {
         status: 'PAID',
-        payment_gateway_id: params.paymentGatewayRef,
-        utr_no: params.utrNo,
+        amount: resolvedAmount,
+        ...(params.paymentGatewayRef ? { payment_gateway_id: params.paymentGatewayRef } : {}),
+        ...(resolvedUtr ? { utr_no: resolvedUtr } : {}),
       },
     });
+
+    const payType = String(updated.payment_type || 'UPI').toUpperCase();
+    const dispensePayCategory = payType.includes('COIN')
+      ? 1
+      : payType.includes('CASH')
+        ? 2
+        : payType.includes('RFID')
+          ? 5
+          : payType.includes('FREE')
+            ? 152
+            : 3;
 
     // Send Dispense Command to machine hardware over MQTT
     await publishDispenseCommand(
       txn.machine.machine_id,
       txn.vendor_id,
       txn.transaction_id,
-      Number(txn.amount),
-      params.utrNo || '',
-      txn.payment_category || 155
+      Number(updated.amount),
+      updated.utr_no || params.paymentGatewayRef || '',
+      dispensePayCategory,
+      txn.machine.machine_type || 'VNDUPI',
+      params.boardTimestamp
     );
 
     eventPublisher.publish({
@@ -437,8 +459,22 @@ export class TransactionService {
       await this.ensureTransactionMachineAccess(txn.machine, requestingUserId, isSuperAdmin);
     }
 
+    const isUpi = String(txn.payment_type || '').toUpperCase().includes('UPI');
+    if (!isUpi) {
+      throw new Error('Refunds can only be issued for UPI transactions.');
+    }
+
+    const ps = String(txn.status || '').toUpperCase();
+    const vs = String(txn.vending_status || '').toUpperCase();
+    const isFailed =
+      ['FAILED', 'FAILURE', 'DISPENSE_FAILED', 'REFUND_FAILED'].includes(ps) ||
+      ['DISPENSE_FAILED', 'FAILED', 'FAILURE'].includes(vs);
+    if (!isFailed) {
+      throw new Error('Refunds can only be issued for failed UPI transactions.');
+    }
+
     if (
-      (txn.status === 'REFUNDED' || txn.status === 'REFUND_SUCCESS' || txn.status === 'REFUND_INITIATED') &&
+      (ps === 'REFUNDED' || ps === 'REFUND_SUCCESS' || ps === 'REFUND_INITIATED') &&
       Number(txn.refund_amount) > 0
     ) {
       throw new Error('Refund is already initiated or completed for this transaction');

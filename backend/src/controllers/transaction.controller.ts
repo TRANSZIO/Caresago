@@ -7,6 +7,7 @@ import { EncryptionUtil } from '../utils/encryption';
 import { eventPublisher } from '../realtime/event-publisher';
 import { REALTIME_EVENTS } from '../constants/events';
 import { authorizationService } from '../services/authorization.service';
+import { buildBoardTransactionId, formatBoardTimestamp } from '../mqtt/mqttHandlers';
 
 function parseCsvList(input: unknown): string[] {
   if (!input) return [];
@@ -257,13 +258,21 @@ export class TransactionController {
         });
       }
 
-      // Fallback for Dynamic QR (CS_<machineDbId>_<ts>) or Static QR Flow
+      // Fallback for Dynamic QR (<MACHINE_ID>UPI<YYMMDDHHmmss> or legacy CS_<machineDbId>_<ts>) or Static QR Flow
       let machineRecord: any = existingTx?.machine || null;
       if (!existingTx && transactionId) {
-        const dynamicMatch = /^CS_(\d+)_\d+$/.exec(String(transactionId));
-        if (dynamicMatch) {
+        const boardTxnMatch = /^([A-Za-z0-9_-]+?)(UPI|COIN|CASH|RFID|FREE)\d{12}$/i.exec(
+          String(transactionId).trim()
+        );
+        const legacyDynamicMatch = /^CS_(\d+)_\d+$/.exec(String(transactionId).trim());
+        if (boardTxnMatch) {
           machineRecord = await prisma.machine.findFirst({
-            where: { id: Number(dynamicMatch[1]), deleted_at: null },
+            where: { machine_id: boardTxnMatch[1].toUpperCase(), deleted_at: null },
+            include: { config: true },
+          });
+        } else if (legacyDynamicMatch) {
+          machineRecord = await prisma.machine.findFirst({
+            where: { id: Number(legacyDynamicMatch[1]), deleted_at: null },
             include: { config: true },
           });
         }
@@ -377,7 +386,9 @@ export class TransactionController {
       }
 
       // 5b. Verify Static UPI identifiers (QR String URL, QR Code ID, Store ID, Merchant ID) against machine config
-      const isDynamicRef = /^CS_\d+_\d+$/.test(String(transactionId || ''));
+      const isDynamicRef =
+        /^CS_\d+_\d+$/.test(String(transactionId || '')) ||
+        /^[A-Za-z0-9_-]+?(UPI|COIN|CASH|RFID|FREE)\d{12}$/i.test(String(transactionId || ''));
       const isStaticUpiFlow =
         !isDynamicRef &&
         (Number(machinePayOpts.upi_category) === 155 ||
@@ -466,26 +477,75 @@ export class TransactionController {
         body.status ||
         'SUCCESS';
 
-      const amountPaise = phonepeData.amount || parsedPayload.amount || body.amount || 0;
-      const amountRupees = amountPaise > 0 ? amountPaise / 100 : (existingTx ? Number(existingTx.amount) : 0);
+      const explicitRupees =
+        parsedPayload.amount_rupees ??
+        parsedPayload.amountRupees ??
+        phonepeData.amount_rupees ??
+        phonepeData.amountRupees ??
+        body.amount_rupees ??
+        body.amountRupees;
+      const amountPaise = Number(phonepeData.amount ?? parsedPayload.amount ?? body.amount ?? 0) || 0;
+      const amountRupees =
+        explicitRupees !== undefined && !isNaN(Number(explicitRupees)) && Number(explicitRupees) > 0
+          ? Number(explicitRupees)
+          : amountPaise > 0
+            ? amountPaise / 100
+            : existingTx
+              ? Number(existingTx.amount)
+              : 0;
 
-      const utrNo =
+      const providerRefFallback = String(
+        phonepeData.transactionId ||
+          phonepeData.providerReferenceId ||
+          phonepeData.paymentDetails?.[0]?.transactionId ||
+          parsedPayload.providerTransactionId ||
+          parsedPayload.payment_gateway_ref ||
+          body.provider_txn_id ||
+          body.payment_gateway_ref ||
+          parsedPayload.transactionId ||
+          parsedPayload.transaction_id ||
+          body.transactionId ||
+          body.transaction_id ||
+          ''
+      ).trim();
+      const paymentGatewayRef = providerRefFallback || 'PHONEPE_CONFIRMED';
+
+      const utrFromProvider = String(
         phonepeData.paymentInstrument?.utr ||
-        phonepeData.paymentInstrument?.arn ||
-        phonepeData.transactionId ||
-        phonepeData.providerReferenceId ||
-        parsedPayload.utr_no ||
-        parsedPayload.utr ||
-        body.utr_no ||
-        body.utr ||
-        `UTR${Date.now()}`;
+          phonepeData.paymentInstrument?.bankTransactionId ||
+          phonepeData.paymentInstrument?.arn ||
+          phonepeData.paymentDetails?.[0]?.rail?.utr ||
+          phonepeData.utr_no ||
+          phonepeData.utrNo ||
+          phonepeData.utr ||
+          phonepeData.UTR ||
+          phonepeData.rrn ||
+          phonepeData.npciTxnId ||
+          phonepeData.bankReferenceNumber ||
+          phonepeData.bankTxnId ||
+          parsedPayload.utr_no ||
+          parsedPayload.utrNo ||
+          parsedPayload.utr ||
+          parsedPayload.UTR ||
+          parsedPayload.rrn ||
+          parsedPayload.acquirer_data?.upi_transaction_id ||
+          parsedPayload.acquirer_data?.rrn ||
+          parsedPayload.BANKTXNID ||
+          body.utr_no ||
+          body.utrNo ||
+          body.utr ||
+          body.UTR ||
+          body.rrn ||
+          body.BANKTXNID ||
+          ''
+      ).trim();
 
-      const paymentGatewayRef =
-        phonepeData.transactionId ||
-        phonepeData.providerReferenceId ||
-        parsedPayload.payment_gateway_ref ||
-        body.payment_gateway_ref ||
-        'PHONEPE_CONFIRMED';
+      const nowDate = new Date();
+      const boardTimestamp = formatBoardTimestamp(nowDate);
+      const utrNo =
+        utrFromProvider ||
+        (paymentGatewayRef !== 'PHONEPE_CONFIRMED' ? paymentGatewayRef : '') ||
+        `UTR${boardTimestamp}`;
 
       const isSuccess =
         String(rawStatus).toUpperCase() === 'PAYMENT_SUCCESS' ||
@@ -507,7 +567,7 @@ export class TransactionController {
       // 8. Handle Dynamic QR / Static QR Transaction Creation on verified payment
       if (!existingTx && machineRecord) {
         if (!isDynamicRef) {
-          transactionId = `CS_${machineRecord.machine_id}_${Date.now()}`;
+          transactionId = buildBoardTransactionId(machineRecord.machine_id, 'UPI', nowDate);
         }
         existingTx = await prisma.machineTransaction.create({
           data: {
@@ -531,12 +591,16 @@ export class TransactionController {
         return res.status(200).json({ status: 'SUCCESS', response: 'SUCCESS', message: 'No transaction ID in payload' });
       }
 
-      console.log(`💳 [PAYMENT WEBHOOK] Payment verified for transaction: ${transactionId} (UTR: ${utrNo}). Triggering hardware dispense...`);
+      console.log(
+        `💳 [PAYMENT WEBHOOK] Payment verified for txn=${transactionId}, amt=${amountRupees}, utr=${utrNo}, pgRef=${paymentGatewayRef}. Triggering hardware dispense...`
+      );
 
       const result = await transactionService.confirmAndDispense({
         transactionId,
         paymentGatewayRef,
         utrNo,
+        amount: amountRupees,
+        boardTimestamp,
       });
 
       return res.status(200).json({

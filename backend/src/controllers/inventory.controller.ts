@@ -64,4 +64,24 @@ export class InventoryController {
       return res.status(400).json({ success: false, message: error.message });
     }
   }
+
+  static async resetSpringError(req: AuthenticatedRequest, res: Response) {
+    try {
+      const springId = parseInt(req.params.springId as string, 10);
+      const updated = await inventoryService.resetSpringError(springId, req.user!.id);
+      return res.status(200).json({ success: true, data: updated });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async resetAllSpringErrors(req: AuthenticatedRequest, res: Response) {
+    try {
+      const machineId = parseInt(req.params.machineId as string, 10);
+      const result = await inventoryService.resetAllSpringErrors(machineId, req.user!.id);
+      return res.status(200).json({ success: true, data: result });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  }
 }

@@ -313,7 +313,7 @@ export class MachineService {
         errors: {
           where: { status: 'ACTIVE' },
           orderBy: { created_at: 'desc' },
-          take: 5,
+          take: 60,
         },
         heartbeats: true,
       },

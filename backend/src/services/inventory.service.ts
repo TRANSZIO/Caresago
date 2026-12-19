@@ -4,9 +4,16 @@ import { REALTIME_EVENTS } from '../constants/events';
 import { mqttService } from '../mqtt/mqttClient';
 import { isMachineHeartbeatOnline, getHeartbeatTimeoutMs } from '../utils/heartbeat';
 import {
+  LOW_STOCK_ERROR_CODE,
+  resolveLowStockAlertForSpring,
+  syncLowStockAlertForSpring,
+} from '../utils/lowStockAlert';
+import {
   publishConfigModel4_Springs,
   publishInventoryRefill,
+  publishResetAllSpringErrors,
   publishSingleSpringConfig,
+  publishSingleSpringErrorReset,
   SingleSpringMqttPayload,
   waitForMachineAck,
 } from '../mqtt/mqttHandlers';
@@ -282,6 +289,14 @@ export class InventoryService {
       data: created,
     });
 
+    await syncLowStockAlertForSpring({
+      machineDbId: machine.id,
+      machineId: machine.machine_id,
+      machineName: machine.machine_name,
+      vendorId: machine.vendor_id,
+      spring: created,
+    });
+
     await auditService.recordHistory({
       entity_type: 'MACHINE_SPRING',
       entity_id: created.id,
@@ -472,6 +487,16 @@ export class InventoryService {
         )
       );
 
+      for (const sp of persisted) {
+        await syncLowStockAlertForSpring({
+          machineDbId: spring.machine.id,
+          machineId: spring.machine.machine_id,
+          machineName: spring.machine.machine_name,
+          vendorId: spring.machine.vendor_id,
+          spring: sp,
+        });
+      }
+
       updated = persisted.find((p) => p.id === springId) ?? persisted[0];
     } else {
       // 1. Send ONLY this single updated spiral JSON and verify board ACK BEFORE saving DB changes
@@ -503,6 +528,14 @@ export class InventoryService {
           status: params.status || (!targetEnabled ? 'DISABLED' : targetStock > 0 ? 'READY' : 'EMPTY'),
         },
         include: { product: true },
+      });
+
+      await syncLowStockAlertForSpring({
+        machineDbId: spring.machine.id,
+        machineId: spring.machine.machine_id,
+        machineName: spring.machine.machine_name,
+        vendorId: spring.machine.vendor_id,
+        spring: updated,
       });
     }
 
@@ -563,6 +596,11 @@ export class InventoryService {
 
     // 2. Delete from DB after ACK
     await prisma.machineSpring.delete({ where: { id: springId } });
+    await resolveLowStockAlertForSpring(
+      spring.machine_id,
+      spring.machine.machine_id,
+      spring.spring_number
+    );
 
     if (spring.machine.config) {
       const remainingCount = await prisma.machineSpring.count({
@@ -611,6 +649,10 @@ export class InventoryService {
       throw new Error(`Spiral #${spring.spring_number} is disabled or has no product assigned and cannot be refilled.`);
     }
 
+    if (spring.current_stock >= spring.capacity) {
+      throw new Error(`Spiral #${spring.spring_number} stock is already full (${spring.current_stock}/${spring.capacity}).`);
+    }
+
     const targetStock =
       quantity !== undefined ? Math.min(spring.capacity, Math.max(0, Number(quantity))) : spring.capacity;
 
@@ -637,6 +679,14 @@ export class InventoryService {
         status: targetStock > 0 ? 'READY' : 'EMPTY',
       },
       include: { product: true },
+    });
+
+    await syncLowStockAlertForSpring({
+      machineDbId: spring.machine.id,
+      machineId: spring.machine.machine_id,
+      machineName: spring.machine.machine_name,
+      vendorId: spring.machine.vendor_id,
+      spring: updated,
     });
 
     eventPublisher.publish({
@@ -689,8 +739,6 @@ export class InventoryService {
       throw new Error('No configured & enabled spirals available to refill.');
     }
 
-    this.assertMachineOnline(machine);
-
     const stockBySpringId = new Map<number, number>();
     const stockBySpringNo = new Map<number, number>();
     if (Array.isArray(items)) {
@@ -704,7 +752,22 @@ export class InventoryService {
       }
     }
 
-    const updates = enabledSprings.map((s) => {
+    const targetSprings =
+      Array.isArray(items) && items.length > 0
+        ? enabledSprings.filter(
+            (s) =>
+              (stockBySpringId.has(s.id) || stockBySpringNo.has(s.spring_number)) &&
+              s.current_stock < s.capacity
+          )
+        : enabledSprings.filter((s) => s.current_stock < s.capacity);
+
+    if (targetSprings.length === 0) {
+      throw new Error('All enabled spirals are already at full stock.');
+    }
+
+    this.assertMachineOnline(machine);
+
+    const updates = targetSprings.map((s) => {
       const requested =
         stockBySpringId.has(s.id)
           ? stockBySpringId.get(s.id)!
@@ -718,7 +781,7 @@ export class InventoryService {
       };
     });
 
-    // 1. Send Inventory JSON (1509 / 1053) with all enabled spiral [spring_number, stock] tuples & await INV_ACK
+    // 1. Send Inventory JSON (1509 / 1053) with target spiral [spring_number, stock] tuples & await INV_ACK
     const ackPromise = waitForMachineAck(machine.machine_id, 'INV_ACK', 12000);
     await publishInventoryRefill(
       machine.id,
@@ -735,7 +798,7 @@ export class InventoryService {
     }
 
     // 2. Commit DB stock update only after board ACK confirmed
-    await prisma.$transaction(
+    const committedSprings = await prisma.$transaction(
       updates.map((u) =>
         prisma.machineSpring.update({
           where: { id: u.spring.id },
@@ -743,9 +806,20 @@ export class InventoryService {
             current_stock: u.current_stock,
             status: u.current_stock > 0 ? 'READY' : 'EMPTY',
           },
+          include: { product: { select: { name: true } } },
         })
       )
     );
+
+    for (const sp of committedSprings) {
+      await syncLowStockAlertForSpring({
+        machineDbId: machine.id,
+        machineId: machine.machine_id,
+        machineName: machine.machine_name,
+        vendorId: machine.vendor_id,
+        spring: sp,
+      });
+    }
 
     eventPublisher.publish({
       event: REALTIME_EVENTS.INVENTORY_REFILLED,
@@ -772,6 +846,148 @@ export class InventoryService {
     }
 
     return { success: true, message: 'Spirals refilled after board Inventory ACK.' };
+  }
+
+  /**
+   * Resets a single error spring back to Ready (102) by sending 1504 / 1022: [[springNumber, 102]].
+   */
+  async resetSpringError(springId: number, requesterId?: number) {
+    const spring = await prisma.machineSpring.findUnique({
+      where: { id: springId },
+      include: { machine: { include: { config: { select: { heartbeat_time: true } } } } },
+    });
+
+    if (!spring || spring.machine.deleted_at) throw new Error('Spring not found');
+
+    if (requesterId) {
+      await this.checkHierarchyAccessForMachine(spring.machine, requesterId);
+    }
+
+    this.assertMachineOnline(spring.machine);
+
+    await publishSingleSpringErrorReset(
+      spring.machine.id,
+      spring.machine.machine_id,
+      spring.machine.vendor_id,
+      spring.spring_number
+    );
+
+    const readyStatus = !spring.is_enabled ? 'DISABLED' : spring.current_stock > 0 ? 'READY' : 'EMPTY';
+
+    const updated = await prisma.machineSpring.update({
+      where: { id: springId },
+      data: { status: readyStatus },
+      include: { product: true },
+    });
+
+    await prisma.machineError.updateMany({
+      where: {
+        machine_id: spring.machine_id,
+        spring_number: spring.spring_number,
+        status: 'ACTIVE',
+        error_code: { not: LOW_STOCK_ERROR_CODE },
+      },
+      data: { status: 'RESOLVED', resolved_at: new Date(), is_read: true },
+    });
+
+    eventPublisher.publish({
+      event: REALTIME_EVENTS.MACHINE_ERROR_RESOLVED,
+      entity: 'MACHINE_ERROR',
+      entity_id: spring.machine_id,
+      version: 1,
+      timestamp: new Date().toISOString(),
+      data: { machineId: spring.machine.machine_id, springNumber: spring.spring_number },
+    });
+
+    eventPublisher.publish({
+      event: REALTIME_EVENTS.INVENTORY_UPDATED,
+      entity: 'INVENTORY',
+      entity_id: spring.machine_id,
+      version: 1,
+      timestamp: new Date().toISOString(),
+      data: updated,
+    });
+
+    await auditService.recordHistory({
+      entity_type: 'MACHINE_SPRING',
+      entity_id: spring.id,
+      action: 'SPRING_ERROR_RESET',
+      new_data: { spring_number: spring.spring_number, status: readyStatus },
+      changed_by: requesterId,
+      message: `Reset spiral #${spring.spring_number} error on machine ${spring.machine.machine_id}`,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Resets all error springs on a machine back to Ready by sending 1504 / 1022: 0.
+   */
+  async resetAllSpringErrors(machineId: number, requesterId?: number) {
+    const machine = await prisma.machine.findUnique({
+      where: { id: machineId },
+      include: {
+        config: { select: { heartbeat_time: true } },
+        springs: { where: { spring_number: { gte: 1 } }, orderBy: { spring_number: 'asc' } },
+      },
+    });
+
+    if (!machine || machine.deleted_at) throw new Error('Machine not found');
+
+    if (requesterId) {
+      await this.checkHierarchyAccessForMachine(machine, requesterId);
+    }
+
+    this.assertMachineOnline(machine);
+
+    await publishResetAllSpringErrors(machine.id, machine.machine_id, machine.vendor_id);
+
+    await prisma.$transaction(
+      machine.springs.map((s) =>
+        prisma.machineSpring.update({
+          where: { id: s.id },
+          data: { status: !s.is_enabled ? 'DISABLED' : s.current_stock > 0 ? 'READY' : 'EMPTY' },
+        })
+      )
+    );
+
+    const resolvedResult = await prisma.machineError.updateMany({
+      where: {
+        machine_id: machine.id,
+        status: 'ACTIVE',
+        error_code: { not: LOW_STOCK_ERROR_CODE },
+      },
+      data: { status: 'RESOLVED', resolved_at: new Date(), is_read: true },
+    });
+
+    eventPublisher.publish({
+      event: REALTIME_EVENTS.MACHINE_ERROR_RESOLVED,
+      entity: 'MACHINE_ERROR',
+      entity_id: machine.id,
+      version: 1,
+      timestamp: new Date().toISOString(),
+      data: { machineId: machine.machine_id, allSpringsReset: true, resolvedCount: resolvedResult.count },
+    });
+
+    eventPublisher.publish({
+      event: REALTIME_EVENTS.INVENTORY_UPDATED,
+      entity: 'INVENTORY',
+      entity_id: machine.id,
+      version: 1,
+      timestamp: new Date().toISOString(),
+      data: { machineId: machine.machine_id, allSpringsReset: true },
+    });
+
+    await auditService.recordHistory({
+      entity_type: 'MACHINE',
+      entity_id: machine.id,
+      action: 'ALL_SPRING_ERRORS_RESET',
+      new_data: { machine_id: machine.machine_id, resolved_errors: resolvedResult.count },
+      changed_by: requesterId,
+      message: `Reset all spiral errors (1022: 0) on machine ${machine.machine_name} (${machine.machine_id})`,
+    });
+
+    return { success: true, message: 'All spiral errors reset to ready.' };
   }
 }
 

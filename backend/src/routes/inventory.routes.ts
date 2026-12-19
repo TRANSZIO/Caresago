@@ -14,5 +14,7 @@ router.post('/machines/:machineId/refill-all', requirePermission(PERMISSIONS.INV
 router.put('/springs/:springId', requireAnyPermission([PERMISSIONS.INVENTORY_UPDATE, PERMISSIONS.MACHINE_CONFIG]), InventoryController.updateSpring);
 router.delete('/springs/:springId', requireAnyPermission([PERMISSIONS.INVENTORY_UPDATE, PERMISSIONS.MACHINE_CONFIG]), InventoryController.deleteSpring);
 router.post('/springs/:springId/refill', requirePermission(PERMISSIONS.INVENTORY_REFILL), InventoryController.refillSpring);
+router.post('/springs/:springId/reset-error', requireAnyPermission([PERMISSIONS.ERROR_RESOLVE, PERMISSIONS.INVENTORY_UPDATE, PERMISSIONS.MACHINE_CONFIG]), InventoryController.resetSpringError);
+router.post('/machines/:machineId/reset-errors', requireAnyPermission([PERMISSIONS.ERROR_RESOLVE, PERMISSIONS.INVENTORY_UPDATE, PERMISSIONS.MACHINE_CONFIG]), InventoryController.resetAllSpringErrors);
 
 export default router;

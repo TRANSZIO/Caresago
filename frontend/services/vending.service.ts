@@ -220,6 +220,16 @@ export const vendingService = {
     return res.data.data;
   },
 
+  async resetSpringError(springId: number): Promise<MachineSpringItem> {
+    const res = await apiClient.post(`/inventory/springs/${springId}/reset-error`);
+    return res.data.data;
+  },
+
+  async resetAllSpringErrors(machineId: number): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.post(`/inventory/machines/${machineId}/reset-errors`);
+    return res.data.data;
+  },
+
   // Transactions
   async listTransactions(params?: {
     page?: number;

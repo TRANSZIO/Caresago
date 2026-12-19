@@ -23,6 +23,7 @@ import {
   UserPlus,
   Search,
   RefreshCw,
+  RotateCcw,
   Edit,
   Trash2,
   Activity,
@@ -44,11 +45,17 @@ import {
 } from 'lucide-react';
 import { SpiralIcon } from '../../../components/common/SpiralIcon';
 import { MachineIcon } from '../../../components/common/MachineIcon';
+import { SpiralRowActions } from '../../../components/common/SpiralRowActions';
 import { AddOwnPaymentModal } from '../../../components/payments/AddOwnPaymentModal';
 import { UpiProtocolSelector } from '../../../components/payments/UpiProtocolSelector';
 import { PaymentConfigItem } from '../../../types/payment';
 import { usePermission } from '../../../hooks/usePermission';
-import { PERMISSIONS, isMachineHeartbeatLive } from '../../../lib/constants';
+import {
+  PERMISSIONS,
+  isMachineHeartbeatLive,
+  isSpringErrorStatus,
+  getSpringErrorLabel,
+} from '../../../lib/constants';
 import { resolveMediaUrl } from '../../../lib/media';
 
 export default function MachineDetailsPage() {
@@ -89,6 +96,8 @@ function MachineDetailsContent() {
   const canRefillInventory = isSuperAdmin || hasPermission(PERMISSIONS.INVENTORY_REFILL) || canManageInventory;
   const canTriggerVend = isSuperAdmin || hasPermission(PERMISSIONS.MQTT_DISPENSE) || hasPermission(PERMISSIONS.MQTT_MANAGE);
   const canManageMqtt = isSuperAdmin || hasPermission(PERMISSIONS.MQTT_MANAGE) || canConfigureMachine;
+  const canResetSpringError =
+    isSuperAdmin || hasPermission(PERMISSIONS.ERROR_RESOLVE) || canManageInventory;
   const canCreateOwnPayment = isSuperAdmin || hasPermission(PERMISSIONS.PAYMENT_CREATE);
 
   type MachineTab = 'overview' | 'general' | 'payment' | 'springs' | 'alarms';
@@ -379,6 +388,8 @@ function MachineDetailsContent() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-errors'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-errors'] });
       setRefillAllModalOpen(false);
       showNotice('All enabled spirals refilled after board Inventory ACK.');
     },
@@ -393,11 +404,39 @@ function MachineDetailsContent() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
       queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-errors'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-errors'] });
       setRefillTargetSpring(null);
       showNotice('Spiral refilled after board Inventory ACK.');
     },
     onError: (err: any) => {
       showNotice(err?.response?.data?.message || 'Board Inventory ACK not received. Stock was not updated.');
+    },
+  });
+
+  const resetSpringErrorMutation = useMutation({
+    mutationFn: (springId: number) => vendingService.resetSpringError(springId),
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
+      queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-errors'] });
+      showNotice(`Spiral #${updated.spring_number} reset command sent (102) and status restored.`);
+    },
+    onError: (err: any) => {
+      showNotice(err?.response?.data?.message || 'Failed to reset spiral error.');
+    },
+  });
+
+  const resetAllErrorsMutation = useMutation({
+    mutationFn: () => vendingService.resetAllSpringErrors(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['machine-details', id] });
+      queryClient.invalidateQueries({ queryKey: ['machines'] });
+      queryClient.invalidateQueries({ queryKey: ['machine-errors'] });
+      showNotice('Reset All command sent (1022: 0). All spirals restored to ready.');
+    },
+    onError: (err: any) => {
+      showNotice(err?.response?.data?.message || 'Failed to reset all spiral errors.');
     },
   });
 
@@ -643,11 +682,15 @@ function MachineDetailsContent() {
   };
 
   const openRefillAllModal = () => {
-    const enabled = (machine?.springs || []).filter(
-      (s) => s.spring_number >= 1 && s.is_enabled && Boolean(s.product_id || s.product)
+    const refillable = (machine?.springs || []).filter(
+      (s) =>
+        s.spring_number >= 1 &&
+        s.is_enabled &&
+        Boolean(s.product_id || s.product) &&
+        (s.current_stock ?? 0) < (s.capacity ?? 0)
     );
     const initialMap: Record<number, number> = {};
-    for (const s of enabled) {
+    for (const s of refillable) {
       initialMap[s.id] = s.current_stock ?? 0;
     }
     setRefillAllStocks(initialMap);
@@ -1910,6 +1953,7 @@ function MachineDetailsContent() {
             const validSpringsList = (machine.springs || []).filter((s) => s.spring_number >= 1);
             const masterSpiral = validSpringsList.find((s) => s.spring_number === 1);
             const singleModeHasProduct = Boolean(masterSpiral?.product_id || masterSpiral?.product);
+            const errorSprings = validSpringsList.filter((s) => isSpringErrorStatus(s.status));
 
             return (
             <div className="space-y-4">
@@ -1921,6 +1965,11 @@ function MachineDetailsContent() {
                     {isSingleMode && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
                         Single Product Mode
+                      </span>
+                    )}
+                    {errorSprings.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20">
+                        {errorSprings.length} Spiral {errorSprings.length === 1 ? 'Error' : 'Errors'}
                       </span>
                     )}
                   </h4>
@@ -1935,6 +1984,17 @@ function MachineDetailsContent() {
 
                 {isOnline && (
                   <div className="flex items-center gap-2 flex-wrap">
+                    {canResetSpringError && errorSprings.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => resetAllErrorsMutation.mutate()}
+                        disabled={resetAllErrorsMutation.isPending}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 shadow"
+                      >
+                        <RotateCcw className={`h-3.5 w-3.5 ${resetAllErrorsMutation.isPending ? 'animate-spin' : ''}`} />
+                        <span>{resetAllErrorsMutation.isPending ? 'Resetting...' : 'Reset All'}</span>
+                      </button>
+                    )}
                     {canManageInventory && (
                       <button
                         type="button"
@@ -1947,16 +2007,18 @@ function MachineDetailsContent() {
                       </button>
                     )}
 
-                    {canRefillInventory && (
+                    {canRefillInventory &&
+                      (machine.springs || []).some(
+                        (s) =>
+                          s.spring_number >= 1 &&
+                          s.is_enabled &&
+                          Boolean(s.product_id || s.product) &&
+                          (s.current_stock ?? 0) < (s.capacity ?? 0)
+                      ) && (
                       <button
                         type="button"
                         onClick={openRefillAllModal}
-                        disabled={
-                          refillAllMutation.isPending ||
-                          !(machine.springs || []).some(
-                            (s) => s.spring_number >= 1 && s.is_enabled && Boolean(s.product_id || s.product)
-                          )
-                        }
+                        disabled={refillAllMutation.isPending}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 shadow"
                       >
                         <RefreshCw className={`h-3.5 w-3.5 ${refillAllMutation.isPending ? 'animate-spin' : ''}`} />
@@ -1990,7 +2052,7 @@ function MachineDetailsContent() {
                       <th className="py-2.5 px-3">Price (₹)</th>
                       <th className="py-2.5 px-3 text-center">Enabled</th>
                       <th className="py-2.5 px-3 text-center">Status</th>
-                      {isOnline && (canManageInventory || canRefillInventory) && (
+                      {isOnline && (canManageInventory || canRefillInventory || canResetSpringError) && (
                         <th className="py-2.5 px-3 text-center">Actions</th>
                       )}
                     </tr>
@@ -2003,6 +2065,7 @@ function MachineDetailsContent() {
                       const isConfiguredEnabled = Boolean(
                         spring.is_enabled && (spring.product_id || spring.product)
                       );
+                      const hasSpringError = isSpringErrorStatus(spring.status);
                       const canShowConfigureForSpiral =
                         canManageInventory &&
                         (!isSingleMode || spring.spring_number === 1 || singleModeHasProduct);
@@ -2078,62 +2141,53 @@ function MachineDetailsContent() {
                           <td className="py-3 px-3 text-center">
                             <span
                               className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                !isConfiguredEnabled
-                                  ? 'bg-orange-500/10 text-orange-500'
-                                  : spring.current_stock === 0
-                                    ? 'bg-amber-500/10 text-amber-500'
-                                    : isLowStock
+                                hasSpringError
+                                  ? 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20'
+                                  : !isConfiguredEnabled
+                                    ? 'bg-orange-500/10 text-orange-500'
+                                    : spring.current_stock === 0
                                       ? 'bg-amber-500/10 text-amber-500'
-                                      : spring.status === 'READY'
-                                        ? 'bg-emerald-500/10 text-emerald-500'
-                                        : 'bg-red-500/10 text-red-500'
+                                      : isLowStock
+                                        ? 'bg-amber-500/10 text-amber-500'
+                                        : spring.status === 'READY'
+                                          ? 'bg-emerald-500/10 text-emerald-500'
+                                          : 'bg-red-500/10 text-red-500'
                                 }`}
                             >
-                              {!isConfiguredEnabled
-                                ? 'Disabled'
-                                : spring.current_stock === 0
-                                  ? 'Empty'
-                                  : isLowStock
-                                    ? 'Low Stock'
-                                    : spring.status === 'READY'
-                                      ? 'Ready'
-                                      : 'Fault'}
+                              {hasSpringError
+                                ? getSpringErrorLabel(spring.status)
+                                : !isConfiguredEnabled
+                                  ? 'Disabled'
+                                  : spring.current_stock === 0
+                                    ? 'Empty'
+                                    : isLowStock
+                                      ? 'Low Stock'
+                                      : spring.status === 'READY'
+                                        ? 'Ready'
+                                        : 'Fault'}
                             </span>
                           </td>
-                          {isOnline && (canManageInventory || canRefillInventory) && (
+                          {isOnline && (canManageInventory || canRefillInventory || canResetSpringError) && (
                             <td className="py-3 px-3 text-center">
-                              <div className="inline-flex items-center justify-center gap-1.5">
-                                {canShowConfigureForSpiral && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openSpringEditModal(spring)}
-                                    className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-teal-500 hover:text-white text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer"
-                                  >
-                                    Configure
-                                  </button>
-                                )}
-                                {canRefillInventory && isConfiguredEnabled && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openSingleRefillModal(spring)}
-                                    disabled={refillSpringMutation.isPending}
-                                    className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-600 hover:text-white text-emerald-600 dark:text-emerald-400 rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                                  >
-                                    Refill
-                                  </button>
-                                )}
-                                {canDeleteSpiral && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeleteSpringTarget(spring)}
-                                    disabled={deleteSpringMutation.isPending}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition cursor-pointer disabled:opacity-50"
-                                    title={`Delete Spiral #${spring.spring_number}`}
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
+                              <SpiralRowActions
+                                springNumber={spring.spring_number}
+                                hasError={hasSpringError}
+                                isEnabledAndConfigured={isConfiguredEnabled}
+                                canReset={canResetSpringError}
+                                canRefill={
+                                  canRefillInventory &&
+                                  (spring.current_stock ?? 0) < (spring.capacity ?? 0)
+                                }
+                                canConfigure={canShowConfigureForSpiral}
+                                canDelete={canDeleteSpiral}
+                                isResetting={resetSpringErrorMutation.isPending}
+                                isRefilling={refillSpringMutation.isPending}
+                                isDeleting={deleteSpringMutation.isPending}
+                                onReset={() => resetSpringErrorMutation.mutate(spring.id)}
+                                onRefill={() => openSingleRefillModal(spring)}
+                                onConfigure={() => openSpringEditModal(spring)}
+                                onDelete={() => setDeleteSpringTarget(spring)}
+                              />
                             </td>
                           )}
                         </tr>
@@ -2875,13 +2929,28 @@ function MachineDetailsContent() {
 
             <div className="px-5 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
               <span className="text-slate-500 font-semibold">
-                Enabled Spirals: {(machine.springs || []).filter((s) => s.spring_number >= 1 && s.is_enabled && Boolean(s.product_id || s.product)).length}
+                Spirals Needing Refill:{' '}
+                {
+                  (machine.springs || []).filter(
+                    (s) =>
+                      s.spring_number >= 1 &&
+                      s.is_enabled &&
+                      Boolean(s.product_id || s.product) &&
+                      (s.current_stock ?? 0) < (s.capacity ?? 0)
+                  ).length
+                }
               </span>
               <button
                 type="button"
                 onClick={() => {
                   const next: Record<number, number> = {};
-                  for (const s of (machine.springs || []).filter((sp) => sp.spring_number >= 1 && sp.is_enabled && Boolean(sp.product_id || sp.product))) {
+                  for (const s of (machine.springs || []).filter(
+                    (sp) =>
+                      sp.spring_number >= 1 &&
+                      sp.is_enabled &&
+                      Boolean(sp.product_id || sp.product) &&
+                      (sp.current_stock ?? 0) < (sp.capacity ?? 0)
+                  )) {
                     next[s.id] = s.capacity || 10;
                   }
                   setRefillAllStocks(next);
@@ -2894,7 +2963,13 @@ function MachineDetailsContent() {
 
             <div className="p-4 overflow-y-auto space-y-2.5 flex-1">
               {(machine.springs || [])
-                .filter((s) => s.spring_number >= 1 && s.is_enabled && Boolean(s.product_id || s.product))
+                .filter(
+                  (s) =>
+                    s.spring_number >= 1 &&
+                    s.is_enabled &&
+                    Boolean(s.product_id || s.product) &&
+                    (s.current_stock ?? 0) < (s.capacity ?? 0)
+                )
                 .map((s) => {
                   const val = refillAllStocks[s.id] ?? s.current_stock ?? 0;
                   return (
@@ -2974,7 +3049,13 @@ function MachineDetailsContent() {
                 disabled={refillAllMutation.isPending}
                 onClick={() => {
                   const items = (machine.springs || [])
-                    .filter((s) => s.spring_number >= 1 && s.is_enabled && Boolean(s.product_id || s.product))
+                    .filter(
+                      (s) =>
+                        s.spring_number >= 1 &&
+                        s.is_enabled &&
+                        Boolean(s.product_id || s.product) &&
+                        (s.current_stock ?? 0) < (s.capacity ?? 0)
+                    )
                     .map((s) => ({
                       spring_id: s.id,
                       spring_number: s.spring_number,

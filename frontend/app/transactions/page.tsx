@@ -392,6 +392,16 @@ export default function TransactionsPage() {
     return 'Pending';
   };
 
+  const isRefundEligible = (t: TransactionItem) => {
+    const isUpi = String(t.payment_type || '').toUpperCase().includes('UPI');
+    const ps = String(t.status || '').toUpperCase();
+    const isFailed =
+      getVendingStatus(t) === 'Failed' ||
+      ['FAILED', 'FAILURE', 'DISPENSE_FAILED', 'REFUND_FAILED'].includes(ps);
+    const isAlreadyRefunded = ['REFUNDED', 'REFUND_SUCCESS', 'REFUND_INITIATED'].includes(ps);
+    return isUpi && isFailed && !isAlreadyRefunded && Number(t.amount) > 0;
+  };
+
   const getAutoRefundInfo = (t: TransactionItem) => {
     const ps = String(t.status || '').toUpperCase();
     const isManual = String(t.error_reason || '').toLowerCase().includes('manual');
@@ -419,7 +429,7 @@ export default function TransactionsPage() {
         text: 'Failed',
         shortText: 'Failed',
         variant: 'failed' as const,
-        canTrigger: true,
+        canTrigger: isUpi && Number(t.amount) > 0,
       };
     }
     if (getVendingStatus(t) === 'Failed' && isUpi && Number(t.amount) > 0) {
@@ -1015,7 +1025,7 @@ export default function TransactionsPage() {
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20">
                                     Failed
                                   </span>
-                                  {canRefundTransactions && (
+                                  {canRefundTransactions && autoRefund.canTrigger && (
                                     <button
                                       type="button"
                                       onClick={() => setRefundTarget(t)}
@@ -1211,32 +1221,25 @@ export default function TransactionsPage() {
                   </div>
                 </div>
 
-                {/* Telemetry & Sensor Audit */}
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-2">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Vending Sensor & Hardware Verification
-                  </span>
-                  <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                    <div className="flex items-center justify-between">
-                      <span>Drop Sensor Detection:</span>
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                        <Check className="h-3 w-3" /> Confirmed Dispense
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span>Spiral Motor 360° Cycle:</span>
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                        <Check className="h-3 w-3" /> Normal Rotation
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span>Timestamp (ISO):</span>
-                      <span className="font-mono text-slate-500 dark:text-slate-400 text-[10px]">
-                        {new Date(selectedTxn.timestamp).toISOString()}
+                {/* Payment Reference & Timestamp */}
+                {(Boolean(selectedTxn.utr_no?.trim()) || selectedTxn.timestamp) && (
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    {selectedTxn.utr_no?.trim() && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-semibold text-slate-500 dark:text-slate-400">UTR Number:</span>
+                        <code className="font-mono font-bold text-teal-600 dark:text-teal-400 bg-teal-500/10 px-2 py-0.5 rounded border border-teal-500/20">
+                          {selectedTxn.utr_no.trim()}
+                        </code>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-semibold text-slate-500 dark:text-slate-400">Transaction Time:</span>
+                      <span className="font-mono text-slate-700 dark:text-slate-300">
+                        {formatTxnTime(selectedTxn.timestamp)}
                       </span>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* Refund Status */}
                 {(selectedTxn.status === 'REFUNDED' ||
@@ -1256,8 +1259,7 @@ export default function TransactionsPage() {
               {/* Modal Footer */}
               <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-between">
                 <div>
-                  {canRefundTransactions &&
-                    !['REFUNDED', 'REFUND_SUCCESS', 'REFUND_INITIATED'].includes(selectedTxn.status) && (
+                  {canRefundTransactions && isRefundEligible(selectedTxn) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1265,7 +1267,7 @@ export default function TransactionsPage() {
                         setSelectedTxn(null);
                         setRefundTarget(target);
                       }}
-                      className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition flex items-center gap-1.5 shadow"
+                      className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition flex items-center gap-1.5 shadow cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       <span>Issue Refund</span>

@@ -5,6 +5,7 @@ import { Breadcrumbs } from './Breadcrumbs';
 import { UserMenu } from './UserMenu';
 import { ThemeToggle } from './ThemeToggle';
 import { LiveStreamBadge } from './LiveStreamBadge';
+import { ErrorNotifications } from './ErrorNotifications';
 import { Calendar, Clock, Menu } from 'lucide-react';
 import { useLayout } from './LayoutContext';
 
@@ -75,6 +76,7 @@ export function Header() {
         <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block" />
 
         <div className="flex items-center gap-1">
+          <ErrorNotifications />
           <ThemeToggle />
           <UserMenu />
         </div>
