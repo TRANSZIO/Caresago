@@ -392,6 +392,8 @@ model MachineConfig {
 
   @@index([machine_id])
   @@map("machine_configs")
+  heartbeat_time   Int      @default(60)
+  motor_feedback   Boolean  @default(true)
 }
 
 model Product {
@@ -436,6 +438,7 @@ model MachineSpring {
   @@index([machine_id])
   @@index([product_id])
   @@map("machine_springs")
+  low_stock     Int      @default(0)
 }
 
 model MachineTransaction {
@@ -497,6 +500,7 @@ model MachineHeartbeat {
   machine_id  Int      @unique
   live_status String   @default("ONLINE") @db.VarChar(50)
   last_ping   DateTime @default(now())
+  status_since         DateTime?
   raw_payload Json?
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
@@ -504,6 +508,8 @@ model MachineHeartbeat {
   machine Machine @relation(fields: [machine_id], references: [id], onDelete: Cascade)
 
   @@map("machine_heartbeat_logs")
+  connected_seconds    Int       @default(0)
+  disconnected_seconds Int       @default(0)
 }
 
 model Office {
