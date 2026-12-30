@@ -1,14 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { cn } from '../../lib/utils';
 import { usePermission } from '../../hooks/usePermission';
 import { useLayout } from './LayoutContext';
+import { CareSagoLogo } from '../common/CareSagoLogo';
 import { PERMISSIONS } from '../../lib/constants';
-import { MachineIcon } from '../common/MachineIcon';
 import {
   LayoutDashboard,
   Users,
@@ -18,11 +17,20 @@ import {
   FileText,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  Cpu,
   Package,
   ShoppingCart,
   AlertTriangle,
+  Building2,
+  UserCheck,
   X,
 } from 'lucide-react';
+
+interface NavChild {
+  title: string;
+  href: string;
+}
 
 interface NavItem {
   title: string;
@@ -30,16 +38,17 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
   permission?: string;
+  children?: NavChild[];
 }
 
 const navItems: NavItem[] = [
   { title: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-  { title: 'Machines', href: '/machines', icon: MachineIcon, permission: PERMISSIONS.MACHINE_VIEW },
   { title: 'Products', href: '/products', icon: Package, permission: PERMISSIONS.PRODUCT_VIEW },
-  { title: 'Transactions', href: '/transactions', icon: ShoppingCart, permission: PERMISSIONS.TRANSACTION_VIEW },
+
   { title: 'Alarms - Warnings', href: '/errors', icon: AlertTriangle, permission: PERMISSIONS.ERROR_VIEW },
   { title: 'Users', href: '/users', icon: Users, permission: PERMISSIONS.USER_VIEW },
   { title: 'Roles', href: '/roles', icon: ShieldCheck, permission: PERMISSIONS.ROLE_VIEW },
+  { title: 'Office', href: '/offices', icon: Building2 },
   { title: 'Permissions', href: '/permissions', icon: Key, permission: PERMISSIONS.PERMISSION_VIEW },
   { title: 'Active Sessions', href: '/sessions', icon: Laptop, permission: PERMISSIONS.SESSION_VIEW },
   { title: 'Audit Logs', href: '/audit-logs', icon: FileText, permission: PERMISSIONS.LOG_VIEW },
@@ -47,8 +56,32 @@ const navItems: NavItem[] = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { isCollapsed, toggleCollapse, isMobileOpen, setIsMobileOpen } = useLayout();
   const { hasPermission } = usePermission();
+  const [openMenus, setOpenMenus] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (pathname.startsWith('/offices')) {
+      setOpenMenus((prev) => (prev.includes('/offices') ? prev : [...prev, '/offices']));
+    }
+  }, [pathname]);
+
+  const isChildActive = (href: string) => {
+    const tab = searchParams.get('tab');
+    const officeId = searchParams.get('office');
+    if (href === '/offices') {
+      return pathname.startsWith('/offices') && !officeId && tab !== 'transactions' && tab !== 'machines';
+    }
+    if (href.includes('tab=transactions')) {
+      return pathname.startsWith('/offices') && tab === 'transactions';
+    }
+    if (href.includes('tab=machines')) {
+      return pathname.startsWith('/offices') && tab === 'machines';
+    }
+    return pathname.startsWith(href.split('?')[0]);
+  };
 
   // Floating Tooltip state for Collapsed Sidebar
   const [hoveredTooltip, setHoveredTooltip] = useState<{
@@ -113,47 +146,10 @@ export function Sidebar() {
           <Link
             href="/dashboard"
             onClick={() => setIsMobileOpen(false)}
-            className="flex items-center gap-2.5 overflow-hidden transition-all duration-200 hover:opacity-90"
-            title="VendSago Vending"
+            className="flex items-center overflow-hidden transition-all duration-200 hover:opacity-95"
+            title="CareSago"
           >
-            {/* VendSago Square Icon Mark */}
-            <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white dark:bg-slate-800 p-1 border border-slate-200/80 dark:border-slate-700/80 shadow-sm transition-transform duration-200 hover:scale-105">
-              <Image
-                src="/logo/vendsago-icon.png"
-                alt="VendSago Icon"
-                width={32}
-                height={32}
-                unoptimized
-                priority
-                className="h-full w-full object-contain"
-              />
-            </div>
-
-            {/* VendSago Brand Text Logo for Expanded State */}
-            {!isCollapsed && (
-              <div className="relative h-10 w-46 flex items-center">
-                {/* Light mode brand name */}
-                <Image
-                  src="/logo/vendsago-name.png"
-                  alt="VendSago"
-                  width={130}
-                  height={28}
-                  unoptimized
-                  priority
-                  className="h-full w-auto object-contain object-left dark:hidden"
-                />
-                {/* Dark mode brand name */}
-                <Image
-                  src="/logo/vendsago-white-name.png"
-                  alt="VendSago"
-                  width={130}
-                  height={28}
-                  unoptimized
-                  priority
-                  className="h-full w-auto object-contain object-left hidden dark:block"
-                />
-              </div>
-            )}
+            <CareSagoLogo collapsed={isCollapsed} />
           </Link>
 
           {/* Mobile Close Button */}
@@ -179,6 +175,66 @@ export function Sidebar() {
                 ? pathname === '/dashboard'
                 : pathname.startsWith(item.href);
             const Icon = item.icon;
+            const menuOpen = openMenus.includes(item.href);
+            const showChildren = Boolean(item.children?.length) && !isCollapsed;
+
+            if (showChildren && item.children) {
+              return (
+                <div key={item.href} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenus((prev) =>
+                        prev.includes(item.href) ? prev.filter((href) => href !== item.href) : [...prev, item.href]
+                      );
+                      if (!pathname.startsWith(item.href)) {
+                        router.push(item.href);
+                      }
+                      setIsMobileOpen(false);
+                    }}
+                    onMouseEnter={(e) => handleMouseEnter(e, item.title, item.badge)}
+                    onMouseLeave={handleMouseLeave}
+                    className={cn(
+                      'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150 group',
+                      isActive
+                        ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+                    )}
+                  >
+                    <Icon
+                      className={cn(
+                        'h-4 w-4 shrink-0 transition-colors duration-150',
+                        isActive ? 'text-white' : 'text-slate-500 group-hover:text-slate-900 dark:text-slate-400 dark:group-hover:text-white'
+                      )}
+                    />
+                    <span className="truncate flex-1 text-left">{item.title}</span>
+                    <ChevronDown className={cn('h-4 w-4 shrink-0 transition-transform', menuOpen && 'rotate-180')} />
+                  </button>
+                  {menuOpen && (
+                    <div className="ml-4 space-y-1 border-l border-slate-200 pl-2 dark:border-slate-700">
+                      {item.children.map((child) => {
+                        const childActive = isChildActive(child.href);
+                        return (
+                          <Link
+                            key={child.href}
+                            href={child.href}
+                            onClick={() => setIsMobileOpen(false)}
+                            className={cn(
+                              'flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150',
+                              childActive
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+                            )}
+                          >
+                            <span className="truncate">{child.title}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
 
             return (
               <Link
