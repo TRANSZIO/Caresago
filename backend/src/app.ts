@@ -1,4 +1,4 @@
-import express, { Express, Response } from 'express';
+import express, { Express } from 'express';
 import path from 'path';
 import fs from 'fs';
 import cors from 'cors';
@@ -26,11 +26,14 @@ import productRoutes from './routes/product.routes';
 import inventoryRoutes from './routes/inventory.routes';
 import transactionRoutes from './routes/transaction.routes';
 import machineErrorRoutes from './routes/machine-error.routes';
+import officeRoutes from './routes/office.routes';
+import floorRoutes from './routes/floor.routes';
+import tierRoutes from './routes/tier.routes';
+import employeeRoutes from './routes/employee.routes';
 import { TransactionController } from './controllers/transaction.controller';
 
 export function createApp(): Express {
   const app = express();
-  app.set('trust proxy', 1);
 
   // Core Security & Utilities Middleware
   app.use(requestIdMiddleware);
@@ -63,17 +66,16 @@ export function createApp(): Express {
     fs.mkdirSync(machinesUploadDir, { recursive: true });
   }
 
-  const apiPrefix = env.API_PREFIX;
-  const uploadsStaticOptions = {
-    maxAge: '7d',
-    setHeaders: (res: Response) => {
-      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-    },
-  };
-
-  app.use('/uploads', express.static(uploadsDir, uploadsStaticOptions));
-  app.use(`${apiPrefix}/uploads`, express.static(uploadsDir, uploadsStaticOptions));
+  app.use(
+    '/uploads',
+    express.static(uploadsDir, {
+      maxAge: '7d',
+      setHeaders: (res) => {
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+      },
+    })
+  );
 
   // Swagger / OpenAPI Documentation
   const swaggerOptions: swaggerUi.SwaggerUiOptions = {
@@ -90,6 +92,9 @@ export function createApp(): Express {
   // Swagger UI interactive documentation
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, swaggerOptions));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, swaggerOptions));
+
+  // API Routes (Prefix: /api/v1)
+  const apiPrefix = env.API_PREFIX;
 
   // Public Payment & Refund Webhooks (matching Coffee Vending, VendSago, and CPIP patterns)
   app.post('/api/webhook/phonepe', TransactionController.handlePaymentWebhook);
@@ -113,6 +118,10 @@ export function createApp(): Express {
   app.use(`${apiPrefix}/inventory`, inventoryRoutes);
   app.use(`${apiPrefix}/transactions`, transactionRoutes);
   app.use(`${apiPrefix}/machine-errors`, machineErrorRoutes);
+  app.use(`${apiPrefix}/offices`, officeRoutes);
+  app.use(`${apiPrefix}/floors`, floorRoutes);
+  app.use(`${apiPrefix}/tiers`, tierRoutes);
+  app.use(`${apiPrefix}/employees`, employeeRoutes);
 
   // 404 Route Catch-all
   app.use('*', (_req, res) => {
