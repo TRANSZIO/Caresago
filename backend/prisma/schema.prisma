@@ -63,38 +63,39 @@ enum PaymentStatus {
 }
 
 model User {
-  id                    Int          @id @default(autoincrement())
-  employee_id           String       @unique @db.VarChar(12)
-  full_name             String       @db.VarChar(150)
-  username              String       @unique @db.VarChar(100)
-  email                 String       @unique @db.VarChar(150)
-  password              String       @db.VarChar(255)
-  mobile_number         String?      @db.VarChar(15)
-  address               String?      @db.VarChar(255)
-  profile_image_url     String?      @db.VarChar(500)
-  status                UserStatus   @default(ACTIVE)
-  failed_login_attempts Int          @default(0)
-  account_locked        Boolean      @default(false)
+  id                    Int        @id @default(autoincrement())
+  employee_id           String     @unique @db.VarChar(12)
+  full_name             String     @db.VarChar(150)
+  username              String     @unique @db.VarChar(100)
+  email                 String     @unique @db.VarChar(150)
+  password              String     @db.VarChar(255)
+  mobile_number         String?    @db.VarChar(15)
+  address               String?    @db.VarChar(255)
+  profile_image_url     String?    @db.VarChar(500)
+  status                UserStatus @default(ACTIVE)
+  can_view_office       Boolean    @default(true)
+  failed_login_attempts Int        @default(0)
+  account_locked        Boolean    @default(false)
   account_locked_at     DateTime?
-  force_password_change Boolean      @default(false)
+  force_password_change Boolean    @default(false)
   password_changed_at   DateTime?
   last_login_at         DateTime?
   created_by            Int?
   updated_by            Int?
   deleted_by            Int?
-  created_at            DateTime     @default(now())
-  updated_at            DateTime     @updatedAt
+  created_at            DateTime   @default(now())
+  updated_at            DateTime   @updatedAt
   deleted_at            DateTime?
 
-  sessions              UserSession[]
-  login_histories       LoginHistory[]
-  user_roles            UserRole[]
-  user_permissions      UserPermission[]
-  payment_details       UserPaymentDetail[]
-  logs                  UserLog[]
-  assigned_machines     Machine[]          @relation("AssignedMachines")
-  created_machines      Machine[]          @relation("CreatedMachines")
-  transactions          MachineTransaction[]
+  sessions          UserSession[]
+  login_histories   LoginHistory[]
+  user_roles        UserRole[]
+  user_permissions  UserPermission[]
+  payment_details   UserPaymentDetail[]
+  logs              UserLog[]
+  assigned_machines Machine[]            @relation("AssignedMachines")
+  created_machines  Machine[]            @relation("CreatedMachines")
+  transactions      MachineTransaction[]
 
   @@index([status])
   @@index([email])
@@ -123,7 +124,7 @@ model UserSession {
   created_at       DateTime      @default(now())
   updated_at       DateTime      @updatedAt
 
-  user             User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
   @@index([refresh_token])
@@ -133,27 +134,27 @@ model UserSession {
 }
 
 model LoginHistory {
-  id               Int          @id @default(autoincrement())
+  id               Int           @id @default(autoincrement())
   user_id          Int?
-  login_time       DateTime     @default(now())
+  login_time       DateTime      @default(now())
   logout_time      DateTime?
   login_status     LoginStatus
-  login_method     LoginMethod  @default(PASSWORD)
+  login_method     LoginMethod   @default(PASSWORD)
   logout_reason    LogoutReason?
-  ip_address       String?      @db.VarChar(50)
-  browser          String?      @db.VarChar(100)
-  device           String?      @db.VarChar(100)
-  operating_system String?      @db.VarChar(100)
-  user_agent       String?      @db.VarChar(500)
-  jwt_id           String?      @db.VarChar(200)
-  refresh_token_id String?      @db.VarChar(200)
-  remarks          String?      @db.VarChar(500)
+  ip_address       String?       @db.VarChar(50)
+  browser          String?       @db.VarChar(100)
+  device           String?       @db.VarChar(100)
+  operating_system String?       @db.VarChar(100)
+  user_agent       String?       @db.VarChar(500)
+  jwt_id           String?       @db.VarChar(200)
+  refresh_token_id String?       @db.VarChar(200)
+  remarks          String?       @db.VarChar(500)
   created_by       Int?
   updated_by       Int?
-  created_at       DateTime     @default(now())
-  updated_at       DateTime     @updatedAt
+  created_at       DateTime      @default(now())
+  updated_at       DateTime      @updatedAt
 
-  user             User?        @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  user User? @relation(fields: [user_id], references: [id], onDelete: SetNull)
 
   @@index([user_id])
   @@index([login_time])
@@ -163,20 +164,20 @@ model LoginHistory {
 }
 
 model Role {
-  id             Int              @id @default(autoincrement())
-  role_name      String           @unique @db.VarChar(100)
-  role_code      String           @unique @db.VarChar(50)
-  description    String?          @db.VarChar(500)
-  is_system_role Boolean          @default(false)
-  status         RoleStatus       @default(ACTIVE)
+  id             Int        @id @default(autoincrement())
+  role_name      String     @unique @db.VarChar(100)
+  role_code      String     @unique @db.VarChar(50)
+  description    String?    @db.VarChar(500)
+  is_system_role Boolean    @default(false)
+  status         RoleStatus @default(ACTIVE)
   created_by     Int?
   updated_by     Int?
-  created_at     DateTime         @default(now())
-  updated_at     DateTime         @updatedAt
+  created_at     DateTime   @default(now())
+  updated_at     DateTime   @updatedAt
   deleted_at     DateTime?
 
-  permissions    RolePermission[]
-  user_roles     UserRole[]
+  permissions RolePermission[]
+  user_roles  UserRole[]
 
   @@index([role_code])
   @@index([status])
@@ -196,8 +197,8 @@ model Permission {
   created_at           DateTime         @default(now())
   updated_at           DateTime         @updatedAt
 
-  role_permissions     RolePermission[]
-  user_permissions     UserPermission[]
+  role_permissions RolePermission[]
+  user_permissions UserPermission[]
 
   @@index([module_name])
   @@index([permission_code])
@@ -205,16 +206,16 @@ model Permission {
 }
 
 model RolePermission {
-  id            Int        @id @default(autoincrement())
+  id            Int      @id @default(autoincrement())
   role_id       Int
   permission_id Int
   created_by    Int?
   updated_by    Int?
-  created_at    DateTime   @default(now())
-  updated_at    DateTime   @updatedAt
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
 
-  role          Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
-  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
 
   @@unique([role_id, permission_id])
   @@index([role_id])
@@ -223,16 +224,16 @@ model RolePermission {
 }
 
 model UserRole {
-  id          Int        @id @default(autoincrement())
-  user_id     Int
-  role_id     Int
-  created_by  Int?
-  updated_by  Int?
-  created_at  DateTime   @default(now())
-  updated_at  DateTime   @updatedAt
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  role_id    Int
+  created_by Int?
+  updated_by Int?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-  user        User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  role        Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [role_id], references: [id], onDelete: Cascade)
 
   @@unique([user_id, role_id])
   @@index([user_id])
@@ -241,16 +242,16 @@ model UserRole {
 }
 
 model UserPermission {
-  id            Int        @id @default(autoincrement())
+  id            Int      @id @default(autoincrement())
   user_id       Int
   permission_id Int
   created_by    Int?
   updated_by    Int?
-  created_at    DateTime   @default(now())
-  updated_at    DateTime   @updatedAt
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
 
-  user          User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
 
   @@unique([user_id, permission_id])
   @@index([user_id])
@@ -281,7 +282,7 @@ model UserPaymentDetail {
   updated_at    DateTime           @updatedAt
   deleted_at    DateTime?
 
-  user          User               @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
   @@index([provider])
@@ -302,7 +303,7 @@ model UserLog {
   metadata   Json?
   created_at DateTime @default(now())
 
-  user       User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  user User? @relation(fields: [user_id], references: [id], onDelete: SetNull)
 
   @@index([user_id])
   @@index([event_type])
@@ -326,37 +327,41 @@ model History {
 }
 
 model Machine {
-  id               Int                   @id @default(autoincrement())
-  machine_id       String                @unique @db.VarChar(100)
-  vendor_id        String                @default("TRANSZIO2025") @db.VarChar(50)
-  machine_name     String                @db.VarChar(200)
-  machine_type     String                @default("VNDUPI") @db.VarChar(50)
-  model_type       String                @default("rental") @db.VarChar(50)
-  location         String?               @db.VarChar(255)
-  description      String?               @db.VarChar(500)
-  connectivity     String?               @default("WIFI") @db.VarChar(20)
-  image_url        String?               @db.VarChar(500)
-  status           String                @default("INACTIVE") @db.VarChar(50)
+  id               Int       @id @default(autoincrement())
+  machine_id       String    @unique @db.VarChar(100)
+  vendor_id        String    @default("TRANSZIO2025") @db.VarChar(50)
+  machine_name     String    @db.VarChar(200)
+  machine_type     String    @default("VNDUPI") @db.VarChar(50)
+  model_type       String    @default("rental") @db.VarChar(50)
+  location         String?   @db.VarChar(255)
+  description      String?   @db.VarChar(500)
+  image_url        String?   @db.VarChar(500)
+  status           String    @default("INACTIVE") @db.VarChar(50)
   assigned_user_id Int?
+  floor_id         Int?
+  office_visible   Boolean   @default(false)
   created_by       Int?
   updated_by       Int?
   last_heartbeat   DateTime?
-  qr_data          String?               @db.Text
+  qr_data          String?   @db.Text
   extra_data       Json?
-  created_at       DateTime              @default(now())
-  updated_at       DateTime              @updatedAt
+  created_at       DateTime  @default(now())
+  updated_at       DateTime  @updatedAt
   deleted_at       DateTime?
 
-  assigned_user    User?                 @relation("AssignedMachines", fields: [assigned_user_id], references: [id], onDelete: SetNull)
-  creator          User?                 @relation("CreatedMachines", fields: [created_by], references: [id], onDelete: SetNull)
-  config           MachineConfig?
-  springs          MachineSpring[]
-  transactions     MachineTransaction[]
-  errors           MachineError[]
-  heartbeats       MachineHeartbeat?
+  assigned_user User?                @relation("AssignedMachines", fields: [assigned_user_id], references: [id], onDelete: SetNull)
+  floor         Floor?               @relation(fields: [floor_id], references: [id], onDelete: SetNull)
+  creator       User?                @relation("CreatedMachines", fields: [created_by], references: [id], onDelete: SetNull)
+  config        MachineConfig?
+  springs       MachineSpring[]
+  transactions  MachineTransaction[]
+  errors        MachineError[]
+  heartbeats    MachineHeartbeat?
+  machine_tiers MachineTier[]
 
   @@index([vendor_id])
   @@index([assigned_user_id])
+  @@index([floor_id])
   @@index([status])
   @@map("machines")
 }
@@ -369,14 +374,12 @@ model MachineConfig {
   item_vend_select Int      @default(1)
   spring_support   Int      @default(4)
   auto_vend        Boolean  @default(true)
-  motor_feedback   Boolean  @default(true)
   drop_sensor      Boolean  @default(true)
-  quantity_max     Int      @default(1)
+  quantity_max     Int      @default(60)
   stock_visible    Boolean  @default(true)
   stock_check      Boolean  @default(true)
   error_auto       Boolean  @default(true)
   error_timeout    Int      @default(1)
-  heartbeat_time   Int      @default(60)
   admin_flag       Int      @default(200)
   user_flag        Int      @default(200)
   payment_options  Json?
@@ -385,24 +388,24 @@ model MachineConfig {
   created_at       DateTime @default(now())
   updated_at       DateTime @updatedAt
 
-  machine          Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  machine Machine @relation(fields: [machine_id], references: [id], onDelete: Cascade)
 
   @@index([machine_id])
   @@map("machine_configs")
 }
 
 model Product {
-  id           Int                   @id @default(autoincrement())
-  product_code String                @unique @db.VarChar(50)
-  name         String                @db.VarChar(150)
-  description  String?               @db.VarChar(500)
-  category     String?               @db.VarChar(100)
-  price        Decimal               @default(0.00) @db.Decimal(10, 2)
-  image_url    String?               @db.VarChar(500)
-  status       String                @default("ACTIVE") @db.VarChar(30)
+  id           Int      @id @default(autoincrement())
+  product_code String   @unique @db.VarChar(50)
+  name         String   @db.VarChar(150)
+  description  String?  @db.VarChar(500)
+  category     String?  @db.VarChar(100)
+  price        Decimal  @default(0.00) @db.Decimal(10, 2)
+  image_url    String?  @db.VarChar(500)
+  status       String   @default("ACTIVE") @db.VarChar(30)
   created_by   Int?
-  created_at   DateTime              @default(now())
-  updated_at   DateTime              @updatedAt
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
 
   springs      MachineSpring[]
   transactions MachineTransaction[]
@@ -416,19 +419,18 @@ model MachineSpring {
   id            Int      @id @default(autoincrement())
   machine_id    Int
   spring_number Int
-  is_enabled    Boolean  @default(false)
+  is_enabled    Boolean  @default(true)
   capacity      Int      @default(10)
-  current_stock Int      @default(0)
-  low_stock     Int      @default(0)
-  item_number   Int      @default(0)
-  price         Decimal  @default(0.00) @db.Decimal(10, 2)
+  current_stock Int      @default(10)
+  item_number   Int      @default(1)
+  price         Decimal  @default(5.00) @db.Decimal(10, 2)
   product_id    Int?
-  status        String   @default("Disabled") @db.VarChar(50)
+  status        String   @default("READY") @db.VarChar(50)
   created_at    DateTime @default(now())
   updated_at    DateTime @updatedAt
 
-  machine       Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
-  product       Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
+  machine Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
 
   @@unique([machine_id, spring_number])
   @@index([machine_id])
@@ -459,9 +461,9 @@ model MachineTransaction {
   created_at         DateTime @default(now())
   updated_at         DateTime @updatedAt
 
-  machine            Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
-  product            Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
-  user               User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  machine Machine  @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
+  user    User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
 
   @@index([machine_id])
   @@index([vendor_id])
@@ -483,7 +485,7 @@ model MachineError {
   resolved_at   DateTime?
   created_at    DateTime  @default(now())
 
-  machine       Machine   @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  machine Machine @relation(fields: [machine_id], references: [id], onDelete: Cascade)
 
   @@index([machine_id])
   @@index([status])
@@ -491,19 +493,125 @@ model MachineError {
 }
 
 model MachineHeartbeat {
-  id                   Int       @id @default(autoincrement())
-  machine_id           Int       @unique
-  live_status          String    @default("ONLINE") @db.VarChar(50)
-  last_ping            DateTime  @default(now())
-  status_since         DateTime?
-  connected_seconds    Int       @default(0)
-  disconnected_seconds Int       @default(0)
-  raw_payload          Json?
-  created_at           DateTime  @default(now())
-  updated_at           DateTime  @updatedAt
+  id          Int      @id @default(autoincrement())
+  machine_id  Int      @unique
+  live_status String   @default("ONLINE") @db.VarChar(50)
+  last_ping   DateTime @default(now())
+  raw_payload Json?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
 
-  machine              Machine   @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  machine Machine @relation(fields: [machine_id], references: [id], onDelete: Cascade)
 
   @@map("machine_heartbeat_logs")
 }
 
+model Office {
+  id          Int      @id @default(autoincrement())
+  office_name String   @db.VarChar(150)
+  office_code String   @unique @db.VarChar(50)
+  address     String?  @db.VarChar(255)
+  city        String?  @db.VarChar(100)
+  state       String?  @db.VarChar(100)
+  status      String   @default("ACTIVE") @db.VarChar(20)
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  floors    Floor[]
+  employees Employee[]
+  tiers     Tier[]
+
+  @@index([status])
+  @@map("offices")
+}
+
+model Tier {
+  id         Int      @id @default(autoincrement())
+  office_id  Int
+  tier_code  String   @unique @db.VarChar(50)
+  tier_name  String   @db.VarChar(50)
+  status     String   @default("ACTIVE") @db.VarChar(20)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  office    Office     @relation(fields: [office_id], references: [id], onDelete: Cascade)
+  employees     Employee[]
+  floors        Floor[]
+  machine_tiers MachineTier[]
+
+  @@index([office_id])
+  @@map("tiers")
+}
+
+
+model MachineTier {
+  id         Int      @id @default(autoincrement())
+  machine_id Int
+  tier_id    Int
+  created_at DateTime @default(now())
+
+  machine Machine @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+  tier    Tier    @relation(fields: [tier_id], references: [id], onDelete: Cascade)
+
+  @@unique([machine_id, tier_id])
+  @@index([tier_id])
+  @@map("machine_tiers")
+}
+
+model Floor {
+  id           Int      @id @default(autoincrement())
+  office_id    Int
+  floor_name   String   @db.VarChar(100)
+  floor_number Int
+  tier_id      Int?
+  status       String   @default("ACTIVE") @db.VarChar(20)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  office   Office    @relation(fields: [office_id], references: [id], onDelete: Cascade)
+  tier     Tier?     @relation(fields: [tier_id], references: [id], onDelete: SetNull)
+  machines Machine[]
+
+  @@index([office_id])
+  @@index([tier_id])
+  @@index([status])
+  @@map("floors")
+}
+
+model Employee {
+  id            Int      @id @default(autoincrement())
+  employee_id   String   @unique @db.VarChar(50)
+  employee_code String   @unique @db.VarChar(50)
+  employee_name String   @db.VarChar(150)
+  email         String   @unique @db.VarChar(150)
+  phone         String?  @db.VarChar(20)
+  office_id             Int
+  floor_id              Int?
+  machine_id            Int?
+  department            String?  @db.VarChar(100)
+  designation   String?  @db.VarChar(100)
+  rfid_uid      String?  @unique @db.VarChar(100)
+  tier          String?  @db.VarChar(50)
+  tier_id       Int?
+  daily_limit           Int      @default(0)
+  monthly_limit         Int      @default(0)
+  monthly_bonus           Int      @default(0)
+  monthly_bonus_remaining Int      @default(0)
+  daily_limit_total        Int      @default(0)
+  monthly_limit_total      Int      @default(0)
+  daily_reset_date         String?  @db.VarChar(10)
+  monthly_reset_period     String?  @db.VarChar(7)
+  carried_forward_bonus   Int      @default(0)
+  yearly_limit             Int      @default(0)
+  status        String   @default("ACTIVE") @db.VarChar(20)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  office   Office @relation(fields: [office_id], references: [id], onDelete: Cascade)
+  tier_ref Tier?  @relation(fields: [tier_id], references: [id], onDelete: SetNull)
+
+  @@index([office_id])
+  @@index([tier_id])
+  @@index([status])
+  @@map("employees")
+}
