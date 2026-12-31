@@ -454,12 +454,13 @@ export default function OfficeDetailPage() {
     try {
       const response = await apiClient.put(`/machines/${machineId}`, {
         floor_id: null,
-        office_visible: false,
+        office_visible: true,
         extra_data: {
           ...((machine?.extra_data || {}) as Record<string, unknown>),
           office_id: null,
           office_name: null,
           office_code: null,
+          tier_ids: [],
         },
       });
 
