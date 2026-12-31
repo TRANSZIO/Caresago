@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { AppLayout } from '../../components/layout/AppLayout';
 import { apiClient } from '../../lib/axios';
 import TransactionsPage from '../transactions/page';
-import { Building2, Plus, Cpu, ShoppingCart, X, Trash2, Edit2, ArrowRightLeft } from 'lucide-react';
+import { Building2, Plus, Cpu, ShoppingCart, X, Trash2, Edit2, ArrowRightLeft, Search } from 'lucide-react';
 
 interface OfficeFloor {
   id: number;
@@ -44,6 +44,7 @@ interface MachineItem {
 export default function OfficesPage() {
   const [activeTab, setActiveTab] = useState<'office' | 'machines' | 'transactions'>('office');
   const [offices, setOffices] = useState<Office[]>([]);
+  const [officeSearch, setOfficeSearch] = useState('');
   const [machines, setMachines] = useState<MachineItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -266,8 +267,38 @@ export default function OfficesPage() {
         </div>
 
         {/* Tab Content */}
-        {activeTab === 'office' && (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
+        {activeTab === 'office' && (() => {
+          const query = officeSearch.trim().toLowerCase();
+          const filteredOffices = query
+            ? offices.filter(
+                (o) =>
+                  o.office_code?.toLowerCase().includes(query) ||
+                  o.office_name?.toLowerCase().includes(query)
+              )
+            : offices;
+          return (
+          <div className="space-y-3">
+            <div className="relative max-w-sm">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={officeSearch}
+                onChange={(e) => setOfficeSearch(e.target.value)}
+                placeholder="Search by Office ID or Office Name..."
+                className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              {officeSearch && (
+                <button
+                  type="button"
+                  onClick={() => setOfficeSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
@@ -282,19 +313,21 @@ export default function OfficesPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
                 {loading ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
                       Loading offices...
                     </td>
                   </tr>
-                ) : offices.length === 0 ? (
+                ) : filteredOffices.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
                       <Building2 className="w-6 h-6 mx-auto mb-2 text-gray-400" />
-                      No offices yet. Click "+ Add Office" to create one.
+                      {offices.length === 0
+                        ? 'No offices yet. Click "+ Add Office" to create one.'
+                        : 'No matching offices found.'}
                     </td>
                   </tr>
                 ) : (
-                  offices.map((office, idx) => (
+                  filteredOffices.map((office, idx) => (
                     <tr key={office.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="py-3 px-4 text-xs text-gray-500">{idx + 1}</td>
                       <td className="py-3 px-4 font-mono text-xs">{office.office_code}</td>
@@ -335,8 +368,10 @@ export default function OfficesPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
-        )}
+          );
+        })()}
 
         {activeTab === 'machines' && (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">

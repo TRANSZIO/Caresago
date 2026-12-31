@@ -718,11 +718,26 @@ export default function OfficeDetailPage() {
       emp.employee_name.toLowerCase().includes(search) ||
       emp.employee_id.toLowerCase().includes(search);
 
+    const tierConnectedFloorIds = emp.tier
+      ? Array.from(
+          new Set(
+            officeMachines
+              .filter((m) => m.floor_id && (m.extra_data?.tier_ids || []).includes(emp.tier || ''))
+              .map((m) => String(m.floor_id))
+          )
+        )
+      : [];
+    const matchesFloor =
+      employeeFloorFilter === 'All' ||
+      (tierConnectedFloorIds.length > 0
+        ? tierConnectedFloorIds.includes(employeeFloorFilter)
+        : String(emp.floor_id || '') === employeeFloorFilter);
+
     return (
       matchesSearch &&
       (employeeTierFilter === 'All' || emp.tier === employeeTierFilter) &&
       (employeeRoleFilter === 'All' || role.split(',').map((r) => r.trim()).includes(employeeRoleFilter)) &&
-      (employeeFloorFilter === 'All' || String(emp.floor_id || '') === employeeFloorFilter)
+      matchesFloor
     );
   });
 
