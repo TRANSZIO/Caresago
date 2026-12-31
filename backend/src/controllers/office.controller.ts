@@ -194,7 +194,7 @@ export class OfficeController {
             where: { id: m.id },
             data: {
               floor_id: null,
-              office_visible: false,
+              office_visible: true,
               extra_data: extra as object,
             },
           });
