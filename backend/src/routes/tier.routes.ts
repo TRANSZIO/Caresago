@@ -7,6 +7,7 @@ router.use(authMiddleware);
 
 router.get('/', TierController.listTiers);
 router.post('/', TierController.createTier);
+router.put('/:id', TierController.updateTier);
 router.delete('/:id', TierController.deleteTier);
 
 export default router;

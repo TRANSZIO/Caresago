@@ -35,7 +35,7 @@ export class TierController {
 
   static async createTier(req: Request, res: Response, next: NextFunction) {
     try {
-      const { office_id, tier_name, employee_ids } = req.body;
+      const { office_id, tier_name, tier_code, employee_ids } = req.body;
       if (!office_id || !tier_name) {
         return res.status(400).json({ success: false, message: 'office_id and tier_name are required' });
       }
@@ -46,14 +46,17 @@ export class TierController {
       }
 
       const ids = Array.isArray(employee_ids) ? employee_ids.map(Number).filter((id) => Number.isFinite(id)) : [];
-      const tierCode = await nextTierCode(office.id, office.office_code);
-      const name = String(tier_name).trim();
+      let resolvedTierCode = tier_code ? String(tier_code).trim() : '';
+      if (!resolvedTierCode || (await prisma.tier.findUnique({ where: { tier_code: resolvedTierCode } }))) {
+        resolvedTierCode = await nextTierCode(office.id, office.office_code);
+      }
+      const name = String(tier_name).trim().slice(0, 50);
 
       const tier = await prisma.$transaction(async (tx) => {
         const created = await tx.tier.create({
           data: {
             office_id: office.id,
-            tier_code: tierCode,
+            tier_code: resolvedTierCode,
             tier_name: name,
             status: 'ACTIVE',
           },
@@ -78,6 +81,29 @@ export class TierController {
       });
 
       res.status(201).json({ success: true, data: tier });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateTier(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const { tier_name, status } = req.body;
+      const tier = await prisma.tier.update({
+        where: { id },
+        data: {
+          ...(tier_name !== undefined && { tier_name: String(tier_name).trim().slice(0, 50) }),
+          ...(status !== undefined && { status: String(status).trim() }),
+        },
+        include: {
+          employees: {
+            select: { id: true, employee_id: true, employee_name: true, designation: true },
+          },
+          floors: { select: { id: true, floor_name: true, floor_number: true } },
+        },
+      });
+      res.json({ success: true, data: tier });
     } catch (error) {
       next(error);
     }

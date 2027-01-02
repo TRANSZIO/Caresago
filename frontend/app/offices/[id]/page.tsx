@@ -65,6 +65,7 @@ interface OfficeDetail {
 }
 
 interface TierItem {
+  id?: number;
   tier: string;
   tier_id: string;
   role: string;
@@ -198,119 +199,34 @@ export default function OfficeDetailPage() {
     console.log('OFFICE FETCH START:', officeId);
     try {
       setLoading(true);
-      const [oRes, eRes, mRes] = await Promise.all([
+      const [oRes, eRes, mRes, tRes] = await Promise.all([
         apiClient.get(`/offices/${officeId}`),
         apiClient.get('/employees', { params: { office_id: officeId } }),
         apiClient.get('/machines'),
+        apiClient.get('/tiers', { params: { office_id: officeId } }),
       ]);
       const oData = oRes.data?.data || null;
       setOffice(oData);
       setEmployees(eRes.data?.data || []);
       const rawM = mRes.data?.data?.items || mRes.data?.data?.machines || mRes.data?.data;
-      console.log('OFFICE MACHINE API DEBUG:', Array.isArray(rawM) ? rawM.map((m: any) => ({
-        id: m.id,
-        machine_name: m.machine_name,
-        office_visible: m.office_visible,
-        floor_id: m.floor_id,
-      })) : rawM);
       setMachines(Array.isArray(rawM) ? rawM : []);
 
-      try {
-        const savedTiers = localStorage.getItem(`office_tiers_${officeId}`);
-        const loadedTiers: TierItem[] = savedTiers ? JSON.parse(savedTiers) : [];
-
-        setTiers(loadedTiers);
-
-        // Migrate existing Tier IDs to T001, T002, T003...
-        const tierIdMap: Record<string, string> = {};
-        loadedTiers.forEach((tier, index) => {
-          tierIdMap[tier.tier_id] = `T${String(index + 1).padStart(3, '0')}`;
-        });
-
-        const migrationNeeded = loadedTiers.some(
-          (tier) => tierIdMap[tier.tier_id] !== tier.tier_id
-        );
-
-        if (migrationNeeded) {
-          const migratedTiers = loadedTiers.map((tier) => ({
-            ...tier,
-            tier_id: tierIdMap[tier.tier_id],
-          }));
-
-
-          const currentEmployees = eRes.data?.data || [];
-          const currentMachines = Array.isArray(rawM) ? rawM : [];
-
-          try {
-            await Promise.all([
-              ...currentEmployees
-                .filter((emp: any) => tierIdMap[emp.tier] && tierIdMap[emp.tier] !== emp.tier)
-                .map((emp: any) =>
-                  apiClient.put(`/employees/${emp.id}`, {
-                    tier: tierIdMap[emp.tier],
-                  })
-                ),
-
-              ...currentMachines
-                .filter((machine: any) =>
-                  Array.isArray(machine.extra_data?.tier_ids) &&
-                  machine.extra_data.tier_ids.some(
-                    (tierId: string) => tierIdMap[tierId] && tierIdMap[tierId] !== tierId
-                  )
-                )
-                .map((machine: any) =>
-                  apiClient.put(`/machines/${machine.id}`, {
-                    extra_data: {
-                      ...(machine.extra_data || {}),
-                      tier_ids: machine.extra_data.tier_ids.map(
-                        (tierId: string) => tierIdMap[tierId] || tierId
-                      ),
-                    },
-                  })
-                ),
-            ]);
-
-            localStorage.setItem(
-              `office_tiers_${officeId}`,
-              JSON.stringify(migratedTiers)
-            );
-            setTiers(migratedTiers);
-
-            setEmployees(
-              currentEmployees.map((emp: any) => ({
-                ...emp,
-                tier: tierIdMap[emp.tier] || emp.tier,
-              }))
-            );
-
-            setMachines(
-              currentMachines.map((machine: any) => ({
-                ...machine,
-                extra_data: machine.extra_data
-                  ? {
-                      ...machine.extra_data,
-                      tier_ids: Array.isArray(machine.extra_data.tier_ids)
-                        ? machine.extra_data.tier_ids.map(
-                            (tierId: string) => tierIdMap[tierId] || tierId
-                          )
-                        : machine.extra_data.tier_ids,
-                    }
-                  : machine.extra_data,
-              }))
-            );
-
-            console.log('Office Tier ID migration completed:', tierIdMap);
-          } catch (migrationError) {
-            console.error(
-              'Tier ID migration failed. Existing local Tier data was preserved:',
-              migrationError
-            );
-            showToast('Tier ID migration failed. Please check the console and try again.', 'error');
-          }
-        }
-      } catch (storageError) {
-        console.error('Office Tier localStorage error:', storageError);
-      }
+      const dbTiers = Array.isArray(tRes.data?.data) ? tRes.data.data : [];
+      const mappedTiers: TierItem[] = dbTiers.map((t: { id: number; tier_code: string; tier_name: string }) => {
+        const rawName = String(t.tier_name || '');
+        const [namePart, rolePart] = rawName.split('|');
+        const parsedName = (namePart || rawName).trim();
+        const parsedRole = (rolePart || 'Staff').trim();
+        const firstRole = parsedRole.split(',')[0]?.trim() || 'Staff';
+        return {
+          id: t.id,
+          tier: parsedName,
+          tier_id: t.tier_code,
+          role: parsedRole,
+          daily: ROLE_DAILY_MAP[firstRole] ?? 2,
+        };
+      });
+      setTiers(mappedTiers);
     } catch (err) {
       console.error('OFFICE FETCH ERROR:', err);
       setOffice(null);
@@ -343,30 +259,39 @@ export default function OfficeDetailPage() {
     }, 0) + 1
   ).padStart(3, '0')}`;
 
-  const handleSaveTier = (e: React.FormEvent) => {
+  const handleSaveTier = async (e: React.FormEvent) => {
     e.preventDefault();
-    const rolesList = tierRoles.length > 0 ? tierRoles : [tierRole];
+    const rolesList = tierRoles.length > 0 ? tierRoles : (tierRole.trim() ? [tierRole.trim()] : ['Staff']);
     const rolesStr = rolesList.join(', ');
-    const dailyVal = ROLE_DAILY_MAP[rolesList[0]] ?? 2;
+    const encodedName = `${tierName.trim()}|${rolesStr}`.slice(0, 50);
 
-    if (editingTierId) {
-      const next = tiers.map((t) =>
-        t.tier_id === editingTierId ? { ...t, tier: tierName.trim(), role: rolesStr, daily: dailyVal } : t
-      );
-      setTiers(next);
-      localStorage.setItem(`office_tiers_${officeId}`, JSON.stringify(next));
-      setEditingTierId(null);
+    try {
+      if (editingTierId) {
+        const existing = tiers.find((t) => t.tier_id === editingTierId);
+        if (existing?.id) {
+          await apiClient.put(`/tiers/${existing.id}`, {
+            tier_name: encodedName,
+          });
+        }
+        setEditingTierId(null);
+        setShowTierModal(false);
+        showToast('Tier updated successfully.', 'success');
+        await fetchDetail();
+        return;
+      }
+      await apiClient.post('/tiers', {
+        office_id: officeId,
+        tier_name: encodedName,
+      });
       setShowTierModal(false);
-      return;
+      showToast('Tier created successfully.', 'success');
+      await fetchDetail();
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Unable to save tier.';
+      showToast(msg, 'error');
     }
-    if (tiers.some((t) => t.tier_id === autoTierId)) {
-      showToast(`Tier ID ${autoTierId} already exists for this office!`, 'error');
-      return;
-    }
-    const next = [...tiers, { tier: tierName.trim(), tier_id: autoTierId, role: rolesStr, daily: dailyVal }];
-    setTiers(next);
-    localStorage.setItem(`office_tiers_${officeId}`, JSON.stringify(next));
-    setShowTierModal(false);
   };
 
   const handleSaveFloor = async (e: React.FormEvent) => {
