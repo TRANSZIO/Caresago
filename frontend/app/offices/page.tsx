@@ -103,10 +103,8 @@ export default function OfficesPage() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'machines') {
-      fetchMachines();
-    }
-  }, [activeTab, fetchMachines]);
+    fetchMachines();
+  }, [fetchMachines]);
 
   const loadDestOfficeTiers = (officeIdStr: string) => {
     if (!officeIdStr) {
@@ -299,19 +297,18 @@ export default function OfficesPage() {
             const matchesStatus = officeStatusFilter === 'ALL' || String(o.status).toUpperCase() === officeStatusFilter;
             return matchesSearch && matchesLocation && matchesStatus;
           });
-          const totalOffices = offices.length;
-          const totalFloors = offices.reduce((sum, o) => sum + (o._count?.floors ?? o.floors?.length ?? 0), 0);
+          const totalMachines = machines.length;
           const totalEmployees = offices.reduce((sum, o) => sum + (o._count?.employees ?? 0), 0);
           return (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <div className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
                 <span className="text-slate-500 dark:text-slate-400">Total Offices: </span>
-                <span className="font-bold text-slate-900 dark:text-white">{totalOffices}</span>
+                <span className="font-bold text-slate-900 dark:text-white">{offices.length}</span>
               </div>
               <div className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                <span className="text-slate-500 dark:text-slate-400">Total Floors: </span>
-                <span className="font-bold text-slate-900 dark:text-white">{totalFloors}</span>
+                <span className="text-slate-500 dark:text-slate-400">Total Machines: </span>
+                <span className="font-bold text-slate-900 dark:text-white">{totalMachines}</span>
               </div>
               <div className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
                 <span className="text-slate-500 dark:text-slate-400">Total Employees: </span>
