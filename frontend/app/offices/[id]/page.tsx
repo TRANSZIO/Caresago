@@ -179,6 +179,11 @@ export default function OfficeDetailPage() {
   const [showReportFormatMenu, setShowReportFormatMenu] = useState(false);
   const [reportFormat, setReportFormat] = useState<'excel' | 'pdf'>('excel');
   const [submitting, setSubmitting] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const showToast = useCallback((message: string, type: 'success' | 'error' = 'error') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  }, []);
 
   const calcMonthDays = () => {
     const now = new Date();
@@ -300,7 +305,7 @@ export default function OfficeDetailPage() {
               'Tier ID migration failed. Existing local Tier data was preserved:',
               migrationError
             );
-            alert('Tier ID migration failed. Please check the console and try again.');
+            showToast('Tier ID migration failed. Please check the console and try again.', 'error');
           }
         }
       } catch (storageError) {
@@ -355,7 +360,7 @@ export default function OfficeDetailPage() {
       return;
     }
     if (tiers.some((t) => t.tier_id === autoTierId)) {
-      alert(`Tier ID ${autoTierId} already exists for this office!`);
+      showToast(`Tier ID ${autoTierId} already exists for this office!`, 'error');
       return;
     }
     const next = [...tiers, { tier: tierName.trim(), tier_id: autoTierId, role: rolesStr, daily: dailyVal }];
@@ -388,7 +393,7 @@ export default function OfficeDetailPage() {
       await fetchDetail();
     } catch (error) {
       console.error('Floor save failed:', error);
-      alert('Unable to save floor. Please try again.');
+      showToast('Unable to save floor. Please try again.', 'error');
     }
   };
 
@@ -396,17 +401,17 @@ export default function OfficeDetailPage() {
     e.preventDefault();
 
     if (assignMachineIds.length === 0) {
-      alert('Please select at least one machine.');
+      showToast('Please select at least one machine.', 'error');
       return;
     }
 
     if (!assignFloorId) {
-      alert('Please select a Floor ID.');
+      showToast('Please select a Floor ID.', 'error');
       return;
     }
 
     if (assignTierIds.length === 0) {
-      alert('Please select at least one Accessibility option.');
+      showToast('Please select at least one Accessibility option.', 'error');
       return;
     }
 
@@ -465,7 +470,7 @@ export default function OfficeDetailPage() {
       });
 
       console.log('REMOVE MACHINE SUCCESS:', response.status, response.data);
-      alert('Machine removed successfully.');
+      showToast('Machine removed successfully.', 'success');
       await fetchDetail();
     } catch (error: unknown) {
       const err = error as {
@@ -475,9 +480,10 @@ export default function OfficeDetailPage() {
 
       console.error('REMOVE MACHINE FAILED:', err.response?.status, err.response?.data || err.message);
 
-      alert(
+      showToast(
         err.response?.data?.message ||
-        `Machine removal failed. Status: ${err.response?.status || 'Network Error'}. Check console.`
+        `Machine removal failed. Status: ${err.response?.status || 'Network Error'}. Check console.`,
+        'error'
       );
     }
   };
@@ -545,7 +551,7 @@ export default function OfficeDetailPage() {
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
         'Failed to save employee';
-      alert(msg);
+      showToast(msg, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -568,20 +574,19 @@ export default function OfficeDetailPage() {
 
   const handleDownloadReport = () => {
     const code = office?.office_code || 'OFF-01';
-    const rows = filteredEmployees.map((emp) => {
+    const rows = filteredEmployees.map((emp, idx) => {
       const tier = tiers.find((t) => t.tier_id === emp.tier);
-      const floor = (office?.floors || []).find((f) => f.id === emp.floor_id);
       return {
-        office_id: code,
-        employee_id: emp.employee_id,
-        employee_name: emp.employee_name,
-        tier: emp.tier || 'Tier 1',
-        role: tier?.role || emp.designation || 'Staff',
-        floor: floor?.floor_name || '-',
-        daily_limit: emp.daily_limit ?? 0,
-        monthly_limit: emp.monthly_limit ?? 0,
-        monthly_bonus: emp.monthly_bonus ?? 0,
-        yearly_limit: emp.yearly_limit ?? 0,
+        SN: idx + 1,
+        'Office ID': code,
+        'Employee ID': emp.employee_id,
+        'Employee Name': emp.employee_name,
+        Tier: emp.tier || 'Tier 1',
+        Role: tier?.role || emp.designation || 'Staff',
+        'Daily Limit': emp.daily_limit ?? 0,
+        'Monthly Limit': emp.monthly_limit ?? 0,
+        'Monthly Bonus': emp.monthly_bonus ?? 0,
+        'Yearly Limit': emp.yearly_limit ?? 0,
       };
     });
 
@@ -599,14 +604,14 @@ export default function OfficeDetailPage() {
       }[char] || char));
 
     const columns = Object.keys(rows[0] || {
-      office_id: '', employee_id: '', employee_name: '', tier: '',
-      role: '', floor: '', daily_limit: '', monthly_limit: '',
-      monthly_bonus: '', yearly_limit: '',
+      SN: '', 'Office ID': '', 'Employee ID': '', 'Employee Name': '', Tier: '',
+      Role: '', 'Daily Limit': '', 'Monthly Limit': '',
+      'Monthly Bonus': '', 'Yearly Limit': '',
     });
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
-      alert('Please allow pop-ups to download the PDF report.');
+      showToast('Please allow pop-ups to download the PDF report.', 'error');
       return;
     }
 
@@ -618,7 +623,8 @@ export default function OfficeDetailPage() {
         <style>
           body { font-family: Arial, sans-serif; padding: 24px; color: #222; }
           h2 { margin-bottom: 6px; }
-          p { color: #666; font-size: 12px; margin-bottom: 20px; }
+          p { color: #555; font-size: 12px; margin: 3px 0; }
+          .meta { margin-bottom: 16px; }
           table { width: 100%; border-collapse: collapse; font-size: 10px; }
           th, td { border: 1px solid #ccc; padding: 7px; text-align: left; }
           th { background: #eee; }
@@ -627,7 +633,10 @@ export default function OfficeDetailPage() {
       </head>
       <body>
         <h2>${escapeHtml(code)} - Employee Report</h2>
-        <p>Total Employees: ${rows.length}</p>
+        <div class="meta">
+          <p><strong>Office Name:</strong> ${escapeHtml(office?.office_name || '-')} &nbsp;|&nbsp; <strong>Location:</strong> ${escapeHtml(office?.location || office?.city || '-')}</p>
+          <p><strong>No. of Floors:</strong> ${office?.floors?.length ?? 0} &nbsp;|&nbsp; <strong>Machines Installed:</strong> ${officeMachines.length} &nbsp;|&nbsp; <strong>Total Employees:</strong> ${rows.length}</p>
+        </div>
         <table>
           <thead><tr>${columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead>
           <tbody>
@@ -671,7 +680,7 @@ export default function OfficeDetailPage() {
     const parsed = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[wb.SheetNames[0]]);
     const validRows = parsed.filter((r) => r.employee_id && r.employee_name);
     if (validRows.length === 0) {
-      alert('No valid rows found (employee_id and employee_name are required).');
+      showToast('No valid rows found (employee_id and employee_name are required).', 'error');
       return;
     }
     const enriched = validRows.map((r) => {
@@ -743,6 +752,15 @@ export default function OfficeDetailPage() {
 
   return (
     <AppLayout>
+      {toast && (
+        <div
+          className={`fixed top-6 left-1/2 -translate-x-1/2 z-[100] px-5 py-2.5 rounded-xl shadow-lg text-xs font-semibold text-white transition-all ${
+            toast.type === 'success' ? 'bg-emerald-600' : 'bg-red-600'
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
       <div className="p-6 space-y-5">
         <Link href="/offices" className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-emerald-600">
           <ArrowLeft className="w-4 h-4" />
@@ -823,16 +841,6 @@ export default function OfficeDetailPage() {
                 <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Office Details</h2>
-                    <button
-                      onClick={handleToggleOfficeStatus}
-                      className={`px-3 py-1 text-xs font-semibold rounded-lg ${
-                        office.status === 'ACTIVE'
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-gray-200 text-gray-700'
-                      }`}
-                    >
-                      {office.status === 'ACTIVE' ? 'Active' : 'Inactive'}
-                    </button>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs">
                     <div className="flex justify-between py-2 border-b border-gray-100 dark:border-gray-700">
@@ -1003,7 +1011,7 @@ export default function OfficeDetailPage() {
                                         await fetchDetail();
                                       } catch (error) {
                                         console.error('Floor status update failed:', error);
-                                        alert('Unable to update floor status. Please try again.');
+                                        showToast('Unable to update floor status. Please try again.', 'error');
                                       }
                                     }}
                                     className={`px-3 py-1 rounded-full text-[10px] font-bold ${
@@ -1118,7 +1126,7 @@ export default function OfficeDetailPage() {
                                       await fetchDetail();
                                     } catch (error) {
                                       console.error('Machine active/inactive toggle failed:', error);
-                                      alert('Unable to update machine status. Please try again.');
+                                      showToast('Unable to update machine status. Please try again.', 'error');
                                     }
                                   }}
                                   className={`px-3 py-1 rounded-full text-[10px] font-bold ${
@@ -1233,7 +1241,7 @@ export default function OfficeDetailPage() {
                       setEmpFloorId('');
                       setEmpMachineId('');
                       setEmpTierId('');
-                      setEmpRole('Staff');
+                      setEmpRole('');
                       setDailyLimit('0');
                       setMonthlyLimit('0');
                       setBonus('0');
@@ -1341,18 +1349,17 @@ export default function OfficeDetailPage() {
                               className="rounded text-emerald-600"
                             />
                           </th>
-                          <th className="py-2.5 px-4 ">SN</th>
-                          <th className="py-2.5 px-4 ">Company Name</th>
-                          <th className="py-2.5 px-4 ">Employee Name</th>
-                          <th className="py-2.5 px-4 ">Employee ID</th>
-                          <th className="py-2.5 px-4 ">Tier ID</th>
-                          <th className="py-2.5 px-4 ">Role</th>
-                          <th className="py-2.5 px-4 ">Floor</th>
-                          <th className="py-2.5 px-4 ">Day</th>
-                          <th className="py-2.5 px-4 ">Month</th>
-                          <th className="py-2.5 px-4 ">Bonus</th>
-                          <th className="py-2.5 px-4 ">Year</th>
-                          <th className="py-2.5 px-4 text-right">Action</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">SN</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Office Name</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Employee Name</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Employee ID</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Tier ID</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Role</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Day</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Month</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Bonus</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap">Year</th>
+                          <th className="py-2.5 px-4 whitespace-nowrap text-right">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
@@ -1398,20 +1405,17 @@ export default function OfficeDetailPage() {
                                   className="rounded text-emerald-600"
                                 />
                               </td>
-                              <td className="py-3 px-4 text-gray-500">{idx + 1}</td>
-                              <td className="py-3 px-4 font-medium text-gray-900 dark:text-white">
+                              <td className="py-3 px-4 text-gray-600 dark:text-slate-300">{idx + 1}</td>
+                              <td className="py-3 px-4 font-medium text-gray-900 dark:text-white whitespace-nowrap capitalize">
                                 {office.office_name}
                               </td>
-                              <td className="py-3 px-4 font-semibold text-gray-900 dark:text-white">
+                              <td className="py-3 px-4 font-semibold text-gray-900 dark:text-white whitespace-nowrap">
                                 {emp.employee_name}
                               </td>
-                              <td className="py-3 px-4 font-mono text-gray-500">{emp.employee_id}</td>
-                              <td className="py-3 px-4 font-mono text-emerald-600">{emp.tier || 'Tier 1'}</td>
-                              <td className="py-3 px-4 text-gray-600 dark:text-gray-300">
+                              <td className="py-3 px-4 font-mono text-gray-600 dark:text-slate-200 whitespace-nowrap">{emp.employee_id}</td>
+                              <td className="py-3 px-4 font-mono text-emerald-600 dark:text-emerald-400 whitespace-nowrap">{emp.tier || 'Tier 1'}</td>
+                              <td className="py-3 px-4 text-gray-700 dark:text-slate-200 whitespace-nowrap">
                                 {matchedTier?.role || emp.designation || '-'}
-                              </td>
-                              <td className="py-3 px-4 text-gray-600 dark:text-gray-300">
-                                {displayFloorName}
                               </td>
                               <td className="py-3 px-4 font-medium">{emp.daily_limit}</td>
                               <td className="py-3 px-4 font-medium">{emp.monthly_limit}</td>
@@ -1493,15 +1497,23 @@ export default function OfficeDetailPage() {
                 <div>
                   <label className="block text-xs font-medium mb-1">Role</label>
                   <div className="flex gap-2">
-                    <select value={tierRole} onChange={(e) => setTierRole(e.target.value)} className="flex-1 px-3 py-2 border rounded-lg text-xs dark:bg-gray-900 dark:border-gray-700">
+                    <input
+                      list="tier-role-options"
+                      value={tierRole}
+                      onChange={(e) => setTierRole(e.target.value)}
+                      placeholder="Select or type a new role..."
+                      className="flex-1 px-3 py-2 border rounded-lg text-xs dark:bg-gray-900 dark:border-gray-700"
+                    />
+                    <datalist id="tier-role-options">
                       {Object.keys(ROLE_DAILY_MAP).map((r) => (
-                        <option key={r} value={r}>{r}</option>
+                        <option key={r} value={r} />
                       ))}
-                    </select>
+                    </datalist>
                     <button
                       type="button"
                       onClick={() => {
-                        if (!tierRoles.includes(tierRole)) setTierRoles((prev) => [...prev, tierRole]);
+                        const clean = tierRole.trim();
+                        if (clean && !tierRoles.includes(clean)) setTierRoles((prev) => [...prev, clean]);
                       }}
                       className="px-3 py-2 text-xs font-medium border border-emerald-500 text-emerald-600 rounded-lg hover:bg-emerald-50"
                     >
@@ -1848,12 +1860,12 @@ export default function OfficeDetailPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Employee Name</label>
-                  <input value={employeeName} onChange={(e) => setEmployeeName(e.target.value)} placeholder="Employee Name" className="w-full px-3 py-1.5 border rounded-lg text-xs dark:bg-gray-900 dark:border-gray-700" />
+                  <label className="block text-xs font-medium mb-1">Employee Name *</label>
+                  <input required value={employeeName} onChange={(e) => setEmployeeName(e.target.value)} placeholder="Employee Name" className="w-full px-3 py-1.5 border rounded-lg text-xs dark:bg-gray-900 dark:border-gray-700" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Tier ID</label>
-                  <select value={empTierId} onChange={(e) => handleSelectEmpTier(e.target.value)} className="w-full px-3 py-1.5 border rounded-lg text-xs dark:bg-gray-900 dark:border-gray-700">
+                  <label className="block text-xs font-medium mb-1">Tier ID *</label>
+                  <select required value={empTierId} onChange={(e) => handleSelectEmpTier(e.target.value)} className="w-full px-3 py-1.5 border rounded-lg text-xs dark:bg-gray-900 dark:border-gray-700">
                     <option value="">-- Select Tier ID --</option>
                     {tiers.map((t) => (
                       <option key={t.tier_id} value={t.tier_id}>{t.tier_id}</option>
@@ -1862,7 +1874,7 @@ export default function OfficeDetailPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium mb-1">Role (Auto)</label>
-                  <input readOnly value={empRole} className="w-full px-3 py-1.5 border rounded-lg text-xs bg-gray-50 dark:bg-gray-900" />
+                  <input readOnly value={empRole} placeholder="Select Tier ID to load role" className="w-full px-3 py-1.5 border rounded-lg text-xs bg-gray-50 dark:bg-gray-900 dark:border-gray-700" />
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>

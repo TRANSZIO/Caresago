@@ -401,7 +401,7 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
                 }}
                 className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-amber-500"
               >
-                <option value="All">All Statuses</option>
+                <option value="All">All Status</option>
                 <option value="SUCCESS">SUCCESS</option>
                 <option value="PENDING">PENDING</option>
                 <option value="FAILED">FAILED</option>

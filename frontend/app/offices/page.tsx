@@ -45,6 +45,9 @@ export default function OfficesPage() {
   const [activeTab, setActiveTab] = useState<'office' | 'machines' | 'transactions'>('office');
   const [offices, setOffices] = useState<Office[]>([]);
   const [officeSearch, setOfficeSearch] = useState('');
+  const [officeLocationFilter, setOfficeLocationFilter] = useState('ALL');
+  const [officeStatusFilter, setOfficeStatusFilter] = useState('ALL');
+  const [machineMappingFilter, setMachineMappingFilter] = useState<'ALL' | 'MAPPED' | 'UNMAPPED'>('ALL');
   const [machines, setMachines] = useState<MachineItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -66,6 +69,11 @@ export default function OfficesPage() {
   const [officeState, setOfficeState] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const showToast = useCallback((message: string, type: 'success' | 'error' = 'error') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  }, []);
 
   const fetchOffices = useCallback(async () => {
     try {
@@ -204,7 +212,7 @@ export default function OfficesPage() {
       await apiClient.put(`/offices/${office.id}`, { status: nextStatus });
       fetchOffices();
     } catch {
-      alert('Failed to update office status');
+      showToast('Failed to update office status', 'error');
     }
   };
 
@@ -216,6 +224,15 @@ export default function OfficesPage() {
 
   return (
     <AppLayout>
+      {toast && (
+        <div
+          className={`fixed top-6 left-1/2 -translate-x-1/2 z-[100] px-5 py-2.5 rounded-xl shadow-lg text-xs font-semibold text-white transition-all ${
+            toast.type === 'success' ? 'bg-emerald-600' : 'bg-red-600'
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
       <div className="p-6 space-y-5">
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -269,42 +286,86 @@ export default function OfficesPage() {
         {/* Tab Content */}
         {activeTab === 'office' && (() => {
           const query = officeSearch.trim().toLowerCase();
-          const filteredOffices = query
-            ? offices.filter(
-                (o) =>
-                  o.office_code?.toLowerCase().includes(query) ||
-                  o.office_name?.toLowerCase().includes(query)
-              )
-            : offices;
+          const locationOptions = Array.from(
+            new Set(offices.map((o) => (o.location || o.city || '').trim()).filter(Boolean))
+          ).sort();
+          const filteredOffices = offices.filter((o) => {
+            const matchesSearch =
+              !query ||
+              o.office_code?.toLowerCase().includes(query) ||
+              o.office_name?.toLowerCase().includes(query);
+            const loc = (o.location || o.city || '').trim();
+            const matchesLocation = officeLocationFilter === 'ALL' || loc === officeLocationFilter;
+            const matchesStatus = officeStatusFilter === 'ALL' || String(o.status).toUpperCase() === officeStatusFilter;
+            return matchesSearch && matchesLocation && matchesStatus;
+          });
+          const totalOffices = offices.length;
+          const totalFloors = offices.reduce((sum, o) => sum + (o._count?.floors ?? o.floors?.length ?? 0), 0);
+          const totalEmployees = offices.reduce((sum, o) => sum + (o._count?.employees ?? 0), 0);
           return (
           <div className="space-y-3">
-            <div className="relative max-w-sm">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={officeSearch}
-                onChange={(e) => setOfficeSearch(e.target.value)}
-                placeholder="Search by Office ID or Office Name..."
-                className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              {officeSearch && (
-                <button
-                  type="button"
-                  onClick={() => setOfficeSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                  aria-label="Clear search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <div className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                <span className="text-slate-500 dark:text-slate-400">Total Offices: </span>
+                <span className="font-bold text-slate-900 dark:text-white">{totalOffices}</span>
+              </div>
+              <div className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                <span className="text-slate-500 dark:text-slate-400">Total Floors: </span>
+                <span className="font-bold text-slate-900 dark:text-white">{totalFloors}</span>
+              </div>
+              <div className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                <span className="text-slate-500 dark:text-slate-400">Total Employees: </span>
+                <span className="font-bold text-slate-900 dark:text-white">{totalEmployees}</span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={officeSearch}
+                  onChange={(e) => setOfficeSearch(e.target.value)}
+                  placeholder="Search by Office ID or Office Name..."
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                {officeSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setOfficeSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <select
+                value={officeLocationFilter}
+                onChange={(e) => setOfficeLocationFilter(e.target.value)}
+                className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-white"
+              >
+                <option value="ALL">All Locations</option>
+                {locationOptions.map((loc) => (
+                  <option key={loc} value={loc}>{loc}</option>
+                ))}
+              </select>
+              <select
+                value={officeStatusFilter}
+                onChange={(e) => setOfficeStatusFilter(e.target.value)}
+                className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-white"
+              >
+                <option value="ALL">All Status</option>
+                <option value="ACTIVE">Active</option>
+                <option value="INACTIVE">Inactive</option>
+              </select>
             </div>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
                   <th className="py-2.5 px-4">SN</th>
-                  <th className="py-2.5 px-4">Office ID</th>
                   <th className="py-2.5 px-4">Office Name</th>
+                  <th className="py-2.5 px-4">Office ID</th>
                   <th className="py-2.5 px-4">Location</th>
                   <th className="py-2.5 px-4">Status</th>
                   <th className="py-2.5 px-4">Actions</th>
@@ -329,14 +390,14 @@ export default function OfficesPage() {
                 ) : (
                   filteredOffices.map((office, idx) => (
                     <tr key={office.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                      <td className="py-3 px-4 text-xs text-gray-500">{idx + 1}</td>
-                      <td className="py-3 px-4 font-mono text-xs">{office.office_code}</td>
+                      <td className="py-3 px-4 text-xs text-gray-600 dark:text-slate-300">{idx + 1}</td>
                       <td className="py-3 px-4">
-                        <Link href={`/offices/${office.id}`} className="font-medium text-emerald-600 hover:underline">
+                        <Link href={`/offices/${office.id}`} className="font-medium text-emerald-600 dark:text-emerald-400 hover:underline capitalize">
                           {office.office_name}
                         </Link>
                       </td>
-                      <td className="py-3 px-4 text-gray-500">{office.location || office.city || '-'}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-700 dark:text-slate-200">{office.office_code}</td>
+                      <td className="py-3 px-4 text-slate-800 dark:text-slate-100 font-medium capitalize">{office.location || office.city || '-'}</td>
                       <td className="py-3 px-4">
                         <button
                           onClick={() => handleToggleOfficeStatus(office)}
@@ -373,22 +434,47 @@ export default function OfficesPage() {
           );
         })()}
 
-        {activeTab === 'machines' && (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
+        {activeTab === 'machines' && (() => {
+          const filteredMachines = machines.filter((m) => {
+            const mapped = Boolean(m.floor_id || m.extra_data?.office_id);
+            if (machineMappingFilter === 'MAPPED') return mapped;
+            if (machineMappingFilter === 'UNMAPPED') return !mapped;
+            return true;
+          });
+          return (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={machineMappingFilter}
+                onChange={(e) => setMachineMappingFilter(e.target.value as 'ALL' | 'MAPPED' | 'UNMAPPED')}
+                className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-white"
+              >
+                <option value="ALL">All Machines</option>
+                <option value="MAPPED">Mapped</option>
+                <option value="UNMAPPED">Unmapped</option>
+              </select>
+            </div>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 px-4">SN</th>
-                  <th className="py-2.5 px-4">Machine</th>
-                  <th className="py-2.5 px-4">Assigned Office</th>
-                  <th className="py-2.5 px-4">Floor</th>
-                  <th className="py-2.5 px-4">Mapping</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4 text-right">Action</th>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 align-middle">
+                  <th className="py-2.5 px-4 text-left">SN</th>
+                  <th className="py-2.5 px-4 text-left leading-tight">
+                    <div>Machine</div>
+                    <div>Machine ID</div>
+                  </th>
+                  <th className="py-2.5 px-4 text-left leading-tight">
+                    <div>Assigned Office</div>
+                    <div>Office ID</div>
+                  </th>
+                  <th className="py-2.5 px-4 text-left">Floor</th>
+                  <th className="py-2.5 px-4 text-center">Mapping</th>
+                  <th className="py-2.5 px-4 text-center">Status</th>
+                  <th className="py-2.5 px-4 text-center">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-slate-700 dark:text-slate-300">
-                {machines.length === 0 ? (
+                {filteredMachines.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
                       <Cpu className="w-6 h-6 mx-auto mb-1 text-gray-400" />
@@ -396,14 +482,14 @@ export default function OfficesPage() {
                     </td>
                   </tr>
                 ) : (
-                  machines.map((m, idx) => {
+                  filteredMachines.map((m, idx) => {
                     const isMapped = Boolean(m.floor_id || m.extra_data?.office_id);
                     const assignedOfficeName = m.floor?.office?.office_name || m.extra_data?.office_name || '-';
                     const assignedOfficeCode = m.floor?.office?.office_code || m.extra_data?.office_code || '';
                     const assignedFloorLabel = m.floor?.floor_name || '-';
                     return (
-                      <tr key={m.id}>
-                        <td className="py-3 px-4 text-xs text-gray-500">{idx + 1}</td>
+                      <tr key={m.id} className="align-middle hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                        <td className="py-3 px-4 text-xs text-gray-600 dark:text-slate-300">{idx + 1}</td>
                         <td className="py-3 px-4">
                           <Link
                             href={`/machines/${m.id}`}
@@ -411,7 +497,7 @@ export default function OfficesPage() {
                           >
                             {m.machine_name}
                           </Link>
-                          <div className="text-xs text-gray-500">{m.machine_id}</div>
+                          <div className="text-xs text-gray-500 dark:text-slate-400">{m.machine_id}</div>
                         </td>
                         <td className="py-3 px-4">
                           {isMapped ? (
@@ -432,9 +518,9 @@ export default function OfficesPage() {
                         <td className="py-3 px-4 text-xs text-gray-600 dark:text-gray-300">
                           {assignedFloorLabel}
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-4 text-center">
                           <span
-                            className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${
+                            className={`inline-flex items-center justify-center px-2.5 py-0.5 text-xs font-medium rounded-full ${
                               isMapped
                                 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
                                 : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
@@ -443,8 +529,8 @@ export default function OfficesPage() {
                             {isMapped ? 'Mapped' : 'Unmapped'}
                           </span>
                         </td>
-                        <td className="py-3 px-4">
-                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                        <td className="py-3 px-4 text-center">
+                          <span className={`inline-flex items-center justify-center rounded-full px-2.5 py-1 text-xs font-semibold ${
                             String(m.status || '').trim().toUpperCase() === 'ONLINE'
                               ? 'bg-emerald-100 text-emerald-700'
                               : String(m.status || '').trim().toUpperCase() === 'OFFLINE'
@@ -454,7 +540,7 @@ export default function OfficesPage() {
                             {String(m.status || '').trim().toUpperCase() === 'ONLINE' ? 'Online' : String(m.status || '').trim().toUpperCase() === 'OFFLINE' ? 'Offline' : m.status}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-center">
                           <button
                             disabled={isMapped}
                             onClick={() => openMoveModal(m)}
@@ -475,8 +561,10 @@ export default function OfficesPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
-        )}
+          );
+        })()}
 
         {activeTab === 'transactions' && (
           <TransactionsPage embedded />
@@ -487,7 +575,7 @@ export default function OfficesPage() {
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
             <div className="bg-white dark:bg-gray-800 rounded-xl w-full max-w-sm p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold">Move Machine</h2>
+                <h2 className="text-base font-semibold">Assign Machine</h2>
                 <button onClick={() => setMovingMachine(null)} className="text-gray-400 hover:text-gray-600">
                   <X className="w-4 h-4" />
                 </button>
@@ -535,7 +623,7 @@ export default function OfficesPage() {
                     disabled={moving}
                     className="px-4 py-1.5 text-xs bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    {moving ? 'Moving...' : 'Move Machine'}
+                    {moving ? 'Assigning...' : 'Assign'}
                   </button>
                 </div>
               </form>
@@ -579,8 +667,9 @@ export default function OfficesPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Location</label>
+                  <label className="block text-xs font-medium mb-1">Location *</label>
                   <input
+                    required
                     value={officeCity}
                     onChange={(e) => setOfficeCity(e.target.value)}
                     placeholder="e.g. Coimbatore, Tamil Nadu"

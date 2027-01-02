@@ -41,7 +41,13 @@ export class EmployeeController {
         orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
       });
       res.json({ success: true, data: employees });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -75,7 +81,13 @@ export class EmployeeController {
         orderBy: { machine_name: 'asc' },
       });
       res.json({ success: true, data: machines });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -181,7 +193,13 @@ export class EmployeeController {
         },
       });
       res.status(201).json({ success: true, data: employee });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -267,7 +285,13 @@ export class EmployeeController {
         },
       });
       res.json({ success: true, data: employee });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -277,7 +301,13 @@ export class EmployeeController {
       const id = Number(req.params.id);
       await prisma.employee.delete({ where: { id } });
       res.json({ success: true, message: 'Employee deleted' });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -388,7 +418,13 @@ export class EmployeeController {
         },
         message: 'Usage recorded successfully.',
       });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -403,7 +439,13 @@ export class EmployeeController {
         where: { id: { in: ids.map(Number) } },
       });
       res.json({ success: true, data: { deleted: result.count }, message: `Deleted ${result.count} employee(s)` });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -443,7 +485,13 @@ export class EmployeeController {
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename="employee_template.xlsx"');
       res.send(Buffer.from(buffer));
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
@@ -518,7 +566,13 @@ export class EmployeeController {
         }
       }
       res.json({ success: true, data: { created, failed: errors.length, errors } });
-    } catch (error) {
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          message: 'Employee ID already exists. Please use a unique Employee ID.',
+        });
+      }
       next(error);
     }
   }
