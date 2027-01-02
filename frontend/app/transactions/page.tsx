@@ -341,10 +341,11 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
         {/* Main Card Container */}
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
           {/* Multi-Criteria Filter Toolbar */}
-          <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row gap-3 items-start md:items-center justify-between bg-slate-50/50 dark:bg-slate-800/20 backdrop-blur-md">
-            <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto">
+          <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 bg-slate-50/50 dark:bg-slate-800/20 backdrop-blur-md">
+            <div className="flex items-center justify-between gap-2.5 flex-wrap">
+              <div className="flex items-center gap-2.5 flex-wrap flex-1 min-w-0">
               {/* Search Box */}
-              <div className="relative w-full md:w-72 group">
+              <div className="relative w-full sm:w-60 group">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-amber-500 transition-colors" />
                 <input
                   type="text"
@@ -455,12 +456,11 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
                   <span>Reset</span>
                 </button>
               )}
-            </div>
+              </div>
 
-            <div className="flex items-center gap-2 w-full md:w-auto justify-end">
               <button
                 onClick={() => refetch()}
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-amber-500 hover:border-amber-500 transition-all"
+                className="inline-flex items-center gap-1.5 h-9 px-4 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-amber-500 hover:border-amber-500 transition-all"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
@@ -495,12 +495,15 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                        <th className="py-2.5 px-4 text-center w-28">SERIAL NUMBER</th>
+                        <th className="py-2.5 px-4 text-center w-16">SN</th>
                         <th className="py-2.5 px-4">MACHINE ID</th>
-                        <th className="py-2.5 px-4">TRANSACTION ID</th>
+                        <th className="py-2.5 px-4">TXN ID</th>
                         <th className="py-2.5 px-4">TIME</th>
-                        <th className="py-2.5 px-4 text-right">AMOUNT</th>
-                        <th className="py-2.5 px-4 text-center">PAYMENT TYPE</th>
+                        <th className="py-2.5 px-4">EMP-ID</th>
+                        <th className="py-2.5 px-4">ITEM</th>
+                        <th className="py-2.5 px-4 text-right">PRICE</th>
+                        <th className="py-2.5 px-4 text-center">QTY</th>
+                        <th className="py-2.5 px-4 text-center">PAYMENT</th>
                         <th className="py-2.5 px-4 text-center">STATUS</th>
                         <th className="py-2.5 px-4 text-center">REFUND</th>
                       </tr>
@@ -557,11 +560,28 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
                             </div>
                           </td>
 
-                          {/* Amount */}
+                          {/* EMP-ID */}
+                          <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-300">
+                            {(t as TransactionItem & { employee_id?: string }).employee_id || '-'}
+                          </td>
+
+                          {/* Item Name */}
+                          <td className="py-3 px-4">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {t.product?.name || '-'}
+                            </span>
+                          </td>
+
+                          {/* Price / Amount */}
                           <td className="py-3 px-4 text-right">
                             <span className="text-sm font-black text-slate-900 dark:text-white">
                               ₹{Number(t.amount).toFixed(2)}
                             </span>
+                          </td>
+
+                          {/* Qty */}
+                          <td className="py-3 px-4 text-center font-bold text-slate-700 dark:text-slate-200">
+                            {t.quantity || 1}
                           </td>
 
                           {/* Payment Type */}
