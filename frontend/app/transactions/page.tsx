@@ -112,8 +112,10 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [machineIdFilter, setMachineIdFilter] = useState<number | ''>('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [paymentTypeFilter, setPaymentTypeFilter] = useState('All');
+  const [statusFilters, setStatusFilters] = useState<string[]>([]);
+  const [paymentTypeFilters, setPaymentTypeFilters] = useState<string[]>([]);
+  const [showStatusMenu, setShowStatusMenu] = useState(false);
+  const [showPaymentMenu, setShowPaymentMenu] = useState(false);
   const [search, setSearch] = useState('');
   const [datePreset, setDatePreset] = useState('All');
   const [selectedOfficeId, setSelectedOfficeId] = useState<number | ''>('');
@@ -145,7 +147,7 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
 
   // Fetch transactions with pagination & filters
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ['transactions', { page, pageSize, machineIdFilter, statusFilter, paymentTypeFilter, search, datePreset, officeId: effectiveOfficeId, officeOnly: embedded }],
+    queryKey: ['transactions', { page, pageSize, machineIdFilter, statusFilters, paymentTypeFilters, search, datePreset, officeId: effectiveOfficeId, officeOnly: embedded }],
     queryFn: () =>
       vendingService.listTransactions({
         page,
@@ -153,7 +155,7 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
         machineId: machineIdFilter === '' ? undefined : Number(machineIdFilter),
         officeId: effectiveOfficeId,
         officeOnly: embedded,
-        status: statusFilter === 'All' ? undefined : statusFilter,
+        status: statusFilters.length === 1 ? statusFilters[0] : undefined,
       }),
   });
 
@@ -179,8 +181,10 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
   const handleClearFilters = () => {
     setSearch('');
     setMachineIdFilter('');
-    setStatusFilter('All');
-    setPaymentTypeFilter('All');
+    setStatusFilters([]);
+    setPaymentTypeFilters([]);
+    setShowStatusMenu(false);
+    setShowPaymentMenu(false);
     setDatePreset('All');
     setSelectedOfficeId('');
     setPage(1);
@@ -189,8 +193,8 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
   const isFilterActive =
     search !== '' ||
     machineIdFilter !== '' ||
-    statusFilter !== 'All' ||
-    paymentTypeFilter !== 'All' ||
+    statusFilters.length > 0 ||
+    paymentTypeFilters.length > 0 ||
     datePreset !== 'All' ||
     selectedOfficeId !== '';
 
@@ -393,37 +397,119 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
                 ))}
               </select>
 
-              {/* Status Dropdown */}
-              <select
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setPage(1);
-                }}
-                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-amber-500"
-              >
-                <option value="All">All Status</option>
-                <option value="SUCCESS">SUCCESS</option>
-                <option value="PENDING">PENDING</option>
-                <option value="FAILED">FAILED</option>
-                <option value="REFUNDED">REFUNDED</option>
-              </select>
+              {/* Status Multi-Select Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowStatusMenu((prev) => !prev);
+                    setShowPaymentMenu(false);
+                  }}
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-amber-500 inline-flex items-center gap-1.5"
+                >
+                  <span>
+                    {statusFilters.length === 0
+                      ? 'All Status'
+                      : `${statusFilters.length} Status`}
+                  </span>
+                  <Filter className="h-3 w-3 text-slate-400" />
+                </button>
+                {showStatusMenu && (
+                  <div className="absolute left-0 top-10 z-30 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-0.5">
+                    {['SUCCESS', 'PENDING', 'FAILED', 'REFUNDED'].map((st) => {
+                      const checked = statusFilters.includes(st);
+                      return (
+                        <label
+                          key={st}
+                          className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setStatusFilters((prev) =>
+                                checked ? prev.filter((item) => item !== st) : [...prev, st]
+                              );
+                              setPage(1);
+                            }}
+                            className="rounded border-slate-300 text-amber-500 focus:ring-amber-500"
+                          />
+                          <span>{st}</span>
+                        </label>
+                      );
+                    })}
+                    {statusFilters.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStatusFilters([]);
+                          setPage(1);
+                        }}
+                        className="w-full text-left px-2 py-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                      >
+                        Clear Status
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
-              {/* Payment Type Dropdown */}
-              <select
-                value={paymentTypeFilter}
-                onChange={(e) => {
-                  setPaymentTypeFilter(e.target.value);
-                  setPage(1);
-                }}
-                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-amber-500"
-              >
-                <option value="All">All Payments</option>
-                <option value="UPI">UPI</option>
-                <option value="Cash">Cash</option>
-                <option value="Coin">Coin</option>
-                <option value="Free">Free</option>
-              </select>
+              {/* Payment Type Multi-Select Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPaymentMenu((prev) => !prev);
+                    setShowStatusMenu(false);
+                  }}
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-amber-500 inline-flex items-center gap-1.5"
+                >
+                  <span>
+                    {paymentTypeFilters.length === 0
+                      ? 'All Payments'
+                      : `${paymentTypeFilters.length} Payment${paymentTypeFilters.length > 1 ? 's' : ''}`}
+                  </span>
+                  <Filter className="h-3 w-3 text-slate-400" />
+                </button>
+                {showPaymentMenu && (
+                  <div className="absolute left-0 top-10 z-30 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-0.5">
+                    {['UPI', 'Cash', 'Coin', 'Free'].map((pt) => {
+                      const checked = paymentTypeFilters.includes(pt);
+                      return (
+                        <label
+                          key={pt}
+                          className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setPaymentTypeFilters((prev) =>
+                                checked ? prev.filter((item) => item !== pt) : [...prev, pt]
+                              );
+                              setPage(1);
+                            }}
+                            className="rounded border-slate-300 text-amber-500 focus:ring-amber-500"
+                          />
+                          <span>{pt}</span>
+                        </label>
+                      );
+                    })}
+                    {paymentTypeFilters.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentTypeFilters([]);
+                          setPage(1);
+                        }}
+                        className="w-full text-left px-2 py-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                      >
+                        Clear Payments
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Date Presets */}
               <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold">
@@ -476,10 +562,27 @@ export default function TransactionsPage({ embedded = false, officeId }: { embed
                 <span className="text-xs font-medium">Loading transaction records...</span>
               </div>
             ) : (() => {
-              const displayItems = data?.items && data.items.length > 0
+              const rawItems = data?.items && data.items.length > 0
                 ? data.items
                 : (embedded || effectiveOfficeId !== undefined) ? [] : SAMPLE_TRANSACTIONS;
               const isUsingSample = !embedded && effectiveOfficeId === undefined && (!data?.items || data.items.length === 0);
+              const q = search.trim().toLowerCase();
+              const displayItems = rawItems.filter((t) => {
+                const matchesStatus =
+                  statusFilters.length === 0 ||
+                  statusFilters.includes(String(t.status || '').toUpperCase());
+                const matchesPayment =
+                  paymentTypeFilters.length === 0 ||
+                  paymentTypeFilters.some((p) =>
+                    String(t.payment_type || '').toLowerCase().includes(p.toLowerCase())
+                  );
+                const matchesSearch =
+                  !q ||
+                  String(t.transaction_id || '').toLowerCase().includes(q) ||
+                  String(t.machine?.machine_id || '').toLowerCase().includes(q) ||
+                  String(t.product?.name || '').toLowerCase().includes(q);
+                return matchesStatus && matchesPayment && matchesSearch;
+              });
 
               return (
                 <>
