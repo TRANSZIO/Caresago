@@ -1,13 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 
-async function nextTierCode(officeId: number, officeCode: string) {
+async function nextTierCode(officeId: number) {
   const count = await prisma.tier.count({ where: { office_id: officeId } });
   let n = count + 1;
-  let tierCode = `${officeCode}-T${String(n).padStart(2, '0')}`;
+  let tierCode = `T${String(n).padStart(3, '0')}`;
   while (await prisma.tier.findUnique({ where: { tier_code: tierCode } })) {
     n += 1;
-    tierCode = `${officeCode}-T${String(n).padStart(2, '0')}`;
+    tierCode = `T${String(n).padStart(3, '0')}`;
   }
   return tierCode;
 }
@@ -48,7 +48,7 @@ export class TierController {
       const ids = Array.isArray(employee_ids) ? employee_ids.map(Number).filter((id) => Number.isFinite(id)) : [];
       let resolvedTierCode = tier_code ? String(tier_code).trim() : '';
       if (!resolvedTierCode || (await prisma.tier.findUnique({ where: { tier_code: resolvedTierCode } }))) {
-        resolvedTierCode = await nextTierCode(office.id, office.office_code);
+        resolvedTierCode = await nextTierCode(office.id);
       }
       const name = String(tier_name).trim().slice(0, 50);
 

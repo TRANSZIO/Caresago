@@ -652,20 +652,29 @@ export default function OfficeDetailPage() {
       emp.employee_name.toLowerCase().includes(search) ||
       emp.employee_id.toLowerCase().includes(search);
 
-    const tierConnectedFloorIds = emp.tier
+    const empTierKeys = new Set(
+      [emp.tier, matchedTier?.tier_id, matchedTier?.id !== undefined ? String(matchedTier.id) : '']
+        .map((v) => String(v || '').trim())
+        .filter(Boolean)
+    );
+    const tierConnectedFloorIds = empTierKeys.size > 0
       ? Array.from(
           new Set(
             officeMachines
-              .filter((m) => m.floor_id && (m.extra_data?.tier_ids || []).includes(emp.tier || ''))
+              .filter(
+                (m) =>
+                  m.floor_id &&
+                  (m.extra_data?.tier_ids || []).some((tid) => empTierKeys.has(String(tid).trim()))
+              )
               .map((m) => String(m.floor_id))
           )
         )
       : [];
+    const matchesDirectFloor = String(emp.floor_id || '') === employeeFloorFilter;
     const matchesFloor =
       employeeFloorFilter === 'All' ||
-      (tierConnectedFloorIds.length > 0
-        ? tierConnectedFloorIds.includes(employeeFloorFilter)
-        : String(emp.floor_id || '') === employeeFloorFilter);
+      matchesDirectFloor ||
+      tierConnectedFloorIds.includes(employeeFloorFilter);
 
     return (
       matchesSearch &&
